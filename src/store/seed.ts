@@ -5,13 +5,24 @@ import { getDefaultDailyLog } from '@/utils/selectors';
 
 export const DEFAULT_FIREBASE_URL = 'https://cerebro-dois-default-rtdb.firebaseio.com';
 export const DEFAULT_FIREBASE_PATH = 'planner2027';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+const DEPRECATED_GEMINI_MODEL_RE = /^(?:gemini-1\.5|gemini-2\.0|gemini-2\.5)\b/i;
+
+export function normalizeGeminiModel(raw?: string | null): string {
+  const cleaned = typeof raw === 'string' ? raw.trim().replace(/^models\//i, '') : '';
+  if (!cleaned || DEPRECATED_GEMINI_MODEL_RE.test(cleaned)) {
+    return DEFAULT_GEMINI_MODEL;
+  }
+  return cleaned;
+}
 
 export function getDefaultIntegrations(): LocalIntegrations {
   return {
     firebaseUrl: DEFAULT_FIREBASE_URL,
     firebasePath: DEFAULT_FIREBASE_PATH,
     geminiApiKey: '',
-    geminiModel: 'gemini-2.5-flash',
+    geminiModel: DEFAULT_GEMINI_MODEL,
   };
 }
 

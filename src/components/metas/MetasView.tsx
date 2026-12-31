@@ -15,6 +15,8 @@ export function MetasView() {
   const deleteGoal = usePlannerStore((s) => s.deleteGoal);
   const toggleGoalStep = usePlannerStore((s) => s.toggleGoalStep);
   const addGoalStep = usePlannerStore((s) => s.addGoalStep);
+  const updateGoalStep = usePlannerStore((s) => s.updateGoalStep);
+  const deleteGoalStep = usePlannerStore((s) => s.deleteGoalStep);
   const adjustGoalQuantity = usePlannerStore((s) => s.adjustGoalQuantity);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -128,6 +130,8 @@ export function MetasView() {
               onDelete={deleteGoal}
               onToggleStep={toggleGoalStep}
               onAddStep={addGoalStep}
+              onUpdateStep={updateGoalStep}
+              onDeleteStep={deleteGoalStep}
               onAdjustQuantity={adjustGoalQuantity}
             />
           ))}

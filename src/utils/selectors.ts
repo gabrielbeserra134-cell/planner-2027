@@ -6,7 +6,7 @@ import type {
   NoSugarStatus,
   SupplementItem,
 } from '@/types/planner';
-import { MOODS, NO_SUGAR_MILESTONES, WEEKDAY_LETTER } from './constants';
+import { MOODS, NO_SUGAR_MILESTONES, WEEKDAY_LETTER, WEEKDAY_SHORT } from './constants';
 import { addDays, formatHoursHM, getStartOfWeek, parseDateKey, toDateKey } from './date';
 
 export function getDefaultDailyLog(): DailyLog {
@@ -23,23 +23,68 @@ export function getDefaultDailyLog(): DailyLog {
   };
 }
 
+export function normalizeSupplementDays(days?: number[]): number[] | undefined {
+  if (!Array.isArray(days) || !days.length) return undefined;
+  const unique = Array.from(
+    new Set(
+      days
+        .map((d) => Math.floor(Number(d)))
+        .filter((d) => Number.isFinite(d) && d >= 0 && d <= 6)
+    )
+  ).sort((a, b) => a - b);
+  if (unique.length === 0 || unique.length === 7) return undefined;
+  return unique;
+}
+
+export function isSupplementScheduledForDate(
+  item: SupplementItem,
+  dateKey?: string
+): boolean {
+  if (!dateKey || !item.days || item.days.length === 0 || item.days.length === 7) {
+    return true;
+  }
+  const dayOfWeek = parseDateKey(dateKey).getDay();
+  return item.days.includes(dayOfWeek);
+}
+
+export function getSupplementsForDate(
+  supplements: readonly SupplementItem[] = [],
+  dateKey?: string
+): SupplementItem[] {
+  if (!dateKey) return [...supplements];
+  return supplements.filter((item) => isSupplementScheduledForDate(item, dateKey));
+}
+
+export function formatSupplementDaysLabel(days?: number[]): string {
+  const norm = normalizeSupplementDays(days);
+  if (!norm) return '';
+  const key = norm.join(',');
+  if (key === '1,2,3,4,5') return 'Seg–Sex';
+  if (key === '0,6') return 'Fds';
+  return norm.map((d) => WEEKDAY_SHORT[d]).join(', ');
+}
+
 export function getTakenSupplementsCount(
   log: DailyLog | undefined,
-  supplements: readonly SupplementItem[] = []
+  supplements: readonly SupplementItem[] = [],
+  dateKey?: string
 ): number {
-  if (!supplements.length) return 0;
+  const scheduled = getSupplementsForDate(supplements, dateKey);
+  if (!scheduled.length) return 0;
   const map = log?.suplementos ?? {};
-  return supplements.filter((s) => Boolean(map[s.id])).length;
+  return scheduled.filter((s) => Boolean(map[s.id])).length;
 }
 
 export function isHabitDone(
   habit: HabitConfig,
   log?: DailyLog,
-  supplements: readonly SupplementItem[] = []
+  supplements: readonly SupplementItem[] = [],
+  dateKey?: string
 ): boolean {
   if (habit.type === 'supplements') {
-    if (!supplements.length) return false;
-    return getTakenSupplementsCount(log, supplements) >= supplements.length;
+    const scheduled = getSupplementsForDate(supplements, dateKey);
+    if (!scheduled.length) return false;
+    return getTakenSupplementsCount(log, scheduled) >= scheduled.length;
   }
   if (habit.type === 'nosugar') {
     return log?.semAcucar === 'ok';
@@ -54,11 +99,13 @@ export function isHabitDone(
 export function getHabitProgress(
   habit: HabitConfig,
   log?: DailyLog,
-  supplements: readonly SupplementItem[] = []
+  supplements: readonly SupplementItem[] = [],
+  dateKey?: string
 ): number {
   if (habit.type === 'supplements') {
-    if (!supplements.length) return 0;
-    return Math.min(1, getTakenSupplementsCount(log, supplements) / supplements.length);
+    const scheduled = getSupplementsForDate(supplements, dateKey);
+    if (!scheduled.length) return 0;
+    return Math.min(1, getTakenSupplementsCount(log, scheduled) / scheduled.length);
   }
   if (habit.type === 'nosugar') {
     return log?.semAcucar === 'ok' ? 1 : 0;
@@ -91,8 +138,10 @@ export function formatHabitShortVal(
   supplements: readonly SupplementItem[] = []
 ): string {
   if (habit.type === 'supplements') {
-    const taken = getTakenSupplementsCount(log, supplements);
-    return `${taken}/${supplements.length}`;
+    const scheduled = getSupplementsForDate(supplements, selectedDateKey);
+    if (supplements.length > 0 && scheduled.length === 0) return 'Folga';
+    const taken = getTakenSupplementsCount(log, scheduled);
+    return `${taken}/${scheduled.length}`;
   }
   if (habit.type === 'nosugar') {
     if (log?.semAcucar === 'ok') return 'sem';
@@ -128,10 +177,17 @@ export function getDayRatio(
   dateKey: string,
   supplements: readonly SupplementItem[] = []
 ): number {
-  const active = habits.filter((h) => h.active);
+  const active = habits.filter((h) => {
+    if (!h.active) return false;
+    // Se há suplementos cadastrados mas nenhum está agendado neste dia da semana, não penaliza o dia
+    if (h.type === 'supplements' && supplements.length > 0) {
+      return getSupplementsForDate(supplements, dateKey).length > 0;
+    }
+    return true;
+  });
   if (!active.length) return 0;
   const log = dailyLogs[dateKey];
-  const doneCount = active.filter((h) => isHabitDone(h, log, supplements)).length;
+  const doneCount = active.filter((h) => isHabitDone(h, log, supplements, dateKey)).length;
   return doneCount / active.length;
 }
 

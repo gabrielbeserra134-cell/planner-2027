@@ -1,6 +1,17 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { getNoSugarStats } from '@/utils/selectors';
-import { DEFAULT_FIREBASE_PATH, DEFAULT_FIREBASE_URL, getDefaultIntegrations } from './seed';
+import {
+  formatSupplementDaysLabel,
+  getGoalProgress,
+  getNoSugarStats,
+  getSupplementsForDate,
+} from '@/utils/selectors';
+import {
+  DEFAULT_FIREBASE_PATH,
+  DEFAULT_FIREBASE_URL,
+  DEFAULT_GEMINI_MODEL,
+  getDefaultIntegrations,
+  normalizeGeminiModel,
+} from './seed';
 import { usePlannerStore } from './usePlannerStore';
 
 // Mock minimal localStorage for Node test environment
@@ -23,7 +34,7 @@ describe('usePlannerStore', () => {
       firebaseUrl: '',
       firebasePath: 'planner2027',
       geminiApiKey: '',
-      geminiModel: 'gemini-2.5-flash',
+      geminiModel: DEFAULT_GEMINI_MODEL,
     });
   });
 
@@ -229,5 +240,75 @@ describe('usePlannerStore', () => {
     const serialized = JSON.stringify(payload);
     expect(serialized).not.toContain('AIzaLocalOnlyKey');
     expect(serialized).not.toContain('cerebro-dois-default-rtdb.firebaseio.com');
+  });
+
+  it('filters supplements by scheduled weekday (e.g. Seg–Sex)', () => {
+    const store = usePlannerStore.getState();
+    store.saveSupplementsList([
+      { id: 'sup_wd', name: 'Ômega 3', shift: 'manha', days: [1, 2, 3, 4, 5] },
+      { id: 'sup_all', name: 'Creatina', shift: 'manha' },
+    ]);
+
+    const allSup = usePlannerStore.getState().supplements;
+    expect(formatSupplementDaysLabel(allSup[0].days)).toBe('Seg–Sex');
+
+    // 2027-01-01 is Friday (day 5), 2027-01-02 is Saturday (day 6)
+    const friList = getSupplementsForDate(allSup, '2027-01-01');
+    const satList = getSupplementsForDate(allSup, '2027-01-02');
+    expect(friList.map((s) => s.name)).toEqual(['Ômega 3', 'Creatina']);
+    expect(satList.map((s) => s.name)).toEqual(['Creatina']);
+  });
+
+  it('auto-migrates deprecated gemini-2.5/2.0/1.5 model ids to gemini-3.5-flash-lite', () => {
+    expect(normalizeGeminiModel('gemini-2.5-flash')).toBe('gemini-3.5-flash-lite');
+    expect(normalizeGeminiModel('models/gemini-2.5-flash')).toBe('gemini-3.5-flash-lite');
+    expect(normalizeGeminiModel('gemini-2.0-flash')).toBe('gemini-3.5-flash-lite');
+    expect(normalizeGeminiModel('gemini-1.5-pro')).toBe('gemini-3.5-flash-lite');
+    expect(normalizeGeminiModel('')).toBe('gemini-3.5-flash-lite');
+    expect(normalizeGeminiModel('models/gemini-3.6-flash')).toBe('gemini-3.6-flash');
+
+    usePlannerStore.getState().updateIntegrations({ geminiModel: 'gemini-2.5-flash' });
+    expect(usePlannerStore.getState().integrations.geminiModel).toBe('gemini-3.5-flash-lite');
+  });
+
+  it('edits and deletes individual goal steps with undo restoration', () => {
+    const store = usePlannerStore.getState();
+    store.addGoal({
+      title: 'Estudar para projetos',
+      category: 'Carreira',
+      type: 'steps',
+      steps: ['Adquirir um curso', 'Estudar as aulas do curso'],
+    });
+
+    const goal = usePlannerStore.getState().goals.find((g) => g.title === 'Estudar para projetos')!;
+    const [firstStep, secondStep] = goal.steps;
+
+    store.updateGoalStep(goal.id, firstStep.id, '   ');
+    expect(
+      usePlannerStore.getState().goals.find((g) => g.id === goal.id)?.steps[0].text
+    ).toBe('Adquirir um curso');
+
+    store.updateGoalStep(goal.id, firstStep.id, 'Escolher curso avançado');
+    expect(
+      usePlannerStore.getState().goals.find((g) => g.id === goal.id)?.steps[0].text
+    ).toBe('Escolher curso avançado');
+
+    store.toggleGoalStep(goal.id, secondStep.id);
+    expect(getGoalProgress(usePlannerStore.getState().goals.find((g) => g.id === goal.id)!)).toBe(50);
+
+    store.deleteGoalStep(goal.id, firstStep.id);
+    const afterDelete = usePlannerStore.getState().goals.find((g) => g.id === goal.id)!;
+    expect(afterDelete.steps.map((s) => s.text)).toEqual(['Estudar as aulas do curso']);
+    expect(getGoalProgress(afterDelete)).toBe(100);
+
+    const toast = usePlannerStore.getState().toast;
+    expect(toast?.onUndo).toBeTypeOf('function');
+    toast?.onUndo?.();
+
+    const afterUndo = usePlannerStore.getState().goals.find((g) => g.id === goal.id)!;
+    expect(afterUndo.steps.map((s) => s.text)).toEqual([
+      'Escolher curso avançado',
+      'Estudar as aulas do curso',
+    ]);
   });
 });

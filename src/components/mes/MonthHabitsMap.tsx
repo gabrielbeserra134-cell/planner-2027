@@ -45,7 +45,7 @@ export function MonthHabitsMap({
       activeHabits.map((habit) => {
         let totalDone = 0;
         const statuses = monthDays.map(({ day, dateKey }) => {
-          const done = isHabitDone(habit, dailyLogs[dateKey], supplements);
+          const done = isHabitDone(habit, dailyLogs[dateKey], supplements, dateKey);
           if (done) totalDone += 1;
           return { day, dateKey, done };
         });

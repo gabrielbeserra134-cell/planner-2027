@@ -19,6 +19,7 @@ import {
 import { type ChangeEvent, useEffect, useState } from 'react';
 import { GlassPanel, HabitIcon, ToggleSwitch } from '@/components/ui';
 import { pullFromFirebase, pushToFirebase } from '@/services/firebaseSync';
+import { DEFAULT_GEMINI_MODEL, normalizeGeminiModel } from '@/store/seed';
 import { usePlannerStore } from '@/store/usePlannerStore';
 import type { BuiltinTabId } from '@/types/planner';
 import {
@@ -28,6 +29,7 @@ import {
   SUPPLEMENT_SHIFTS,
 } from '@/utils/constants';
 import { toDateKey } from '@/utils/date';
+import { formatSupplementDaysLabel } from '@/utils/selectors';
 import { CreateScreenModal } from './CreateScreenModal';
 import { CustomHabitsModal } from './CustomHabitsModal';
 import { RenameScreenModal } from './RenameScreenModal';
@@ -139,7 +141,7 @@ export function AjustesView() {
 
   const handleSaveGemini = () => {
     const cleanKey = geminiKeyInput.trim();
-    const cleanModel = geminiModelInput.trim() || 'gemini-2.5-flash';
+    const cleanModel = normalizeGeminiModel(geminiModelInput);
     updateIntegrations({
       geminiApiKey: cleanKey,
       geminiModel: cleanModel,
@@ -505,11 +507,13 @@ export function AjustesView() {
           {supplements.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {supplements.map((sup) => {
+                const parts: string[] = [];
                 const shiftText = sup.shift ? SHIFT_LABEL.get(sup.shift) : undefined;
-                const badge =
-                  shiftText && sup.time
-                    ? `${shiftText} · ${sup.time}`
-                    : shiftText || sup.time || 'Diário';
+                if (shiftText) parts.push(shiftText);
+                if (sup.time) parts.push(sup.time);
+                const daysLabel = formatSupplementDaysLabel(sup.days);
+                if (daysLabel) parts.push(daysLabel);
+                const badge = parts.length ? parts.join(' · ') : 'Diário';
                 return (
                   <div
                     key={sup.id}
@@ -785,7 +789,7 @@ export function AjustesView() {
                 type="text"
                 value={geminiModelInput}
                 onChange={(e) => setGeminiModelInput(e.target.value)}
-                placeholder="gemini-2.5-flash"
+                placeholder={DEFAULT_GEMINI_MODEL}
                 className="pill-input w-full px-3.5 py-2.5 text-sm"
               />
             </div>

@@ -38,8 +38,14 @@ import {
   computeDerivedBestNoSugarStreak,
   getDefaultDailyLog,
   getNoSugarStats,
+  normalizeSupplementDays,
 } from '@/utils/selectors';
-import { createSeedState, getDefaultIntegrations, getDefaultSupplements } from './seed';
+import {
+  createSeedState,
+  getDefaultIntegrations,
+  getDefaultSupplements,
+  normalizeGeminiModel,
+} from './seed';
 
 type CloudPushHandler = (payload: PlannerData) => void;
 
@@ -63,11 +69,13 @@ function normalizeSupplements(rawSupplements: unknown, fallback: SupplementItem[
       const name = item.name.trim();
       const shift = item.shift && validShifts.has(item.shift) ? item.shift : undefined;
       const time = typeof item.time === 'string' && /^\d{2}:\d{2}$/.test(item.time.trim()) ? item.time.trim() : undefined;
+      const days = normalizeSupplementDays(item.days);
       return {
         id: typeof item.id === 'string' && item.id.trim() ? item.id : uid(),
         name: name || 'Suplemento',
         ...(shift ? { shift } : {}),
         ...(time ? { time } : {}),
+        ...(days ? { days } : {}),
       };
     });
 }
@@ -277,7 +285,8 @@ function loadInitialIntegrations(): LocalIntegrations {
       const parsed = JSON.parse(raw) as Partial<LocalIntegrations>;
       const explicitlyDisabled = parsed.firebaseDisabled === true;
       const savedUrl = typeof parsed.firebaseUrl === 'string' ? parsed.firebaseUrl.trim() : '';
-      return {
+      const normalizedModel = normalizeGeminiModel(parsed.geminiModel);
+      const loaded: LocalIntegrations = {
         firebaseUrl: explicitlyDisabled ? '' : savedUrl || def.firebaseUrl,
         firebasePath:
           typeof parsed.firebasePath === 'string' && parsed.firebasePath.trim()
@@ -285,11 +294,12 @@ function loadInitialIntegrations(): LocalIntegrations {
             : def.firebasePath,
         ...(explicitlyDisabled ? { firebaseDisabled: true } : {}),
         geminiApiKey: typeof parsed.geminiApiKey === 'string' ? parsed.geminiApiKey : def.geminiApiKey,
-        geminiModel:
-          typeof parsed.geminiModel === 'string' && parsed.geminiModel.trim()
-            ? parsed.geminiModel
-            : def.geminiModel,
+        geminiModel: normalizedModel,
       };
+      if (parsed.geminiModel !== normalizedModel) {
+        persistIntegrations(loaded);
+      }
+      return loaded;
     }
 
     const legacyRaw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
@@ -304,10 +314,7 @@ function loadInitialIntegrations(): LocalIntegrations {
             ? parsed.settings.firebasePath
             : def.firebasePath,
         geminiApiKey: typeof parsed?.settings?.geminiApiKey === 'string' ? parsed.settings.geminiApiKey : def.geminiApiKey,
-        geminiModel:
-          typeof parsed?.settings?.geminiModel === 'string' && parsed.settings.geminiModel.trim()
-            ? parsed.settings.geminiModel
-            : def.geminiModel,
+        geminiModel: normalizeGeminiModel(parsed?.settings?.geminiModel),
       };
       persistIntegrations(migrated);
       return migrated;
@@ -411,6 +418,7 @@ export interface PlannerStoreState extends PlannerData {
   selectedGoalCategory: GoalCategory | 'Todas';
   quoteIndex: number;
   isGeminiModalOpen: boolean;
+  geminiAutoStartVoice: boolean;
   syncStatus: SyncStatus;
   syncLabel: string;
   toast: ToastState | null;
@@ -429,6 +437,7 @@ export interface PlannerStoreState extends PlannerData {
   jumpToGoalCategory: (cat: GoalCategory) => void;
   nextQuote: () => void;
   setGeminiModalOpen: (open: boolean) => void;
+  openGeminiModal: (options?: { autoStartVoice?: boolean }) => void;
   setSyncStatus: (status: SyncStatus, label: string) => void;
   showToast: (message: string, options?: { undoLabel?: string; onUndo?: () => void; durationMs?: number }) => void;
   dismissToast: () => void;
@@ -462,6 +471,8 @@ export interface PlannerStoreState extends PlannerData {
   deleteGoal: (goalId: string) => void;
   toggleGoalStep: (goalId: string, stepId: string) => void;
   addGoalStep: (goalId: string, text: string) => void;
+  updateGoalStep: (goalId: string, stepId: string, text: string) => void;
+  deleteGoalStep: (goalId: string, stepId: string) => void;
   adjustGoalQuantity: (goalId: string, delta: number) => void;
 
   // Revisão do mês
@@ -476,6 +487,13 @@ export interface PlannerStoreState extends PlannerData {
   removeCustomHabit: (habitId: string) => void;
   saveCustomHabitsList: (items: CustomHabitDraftInput[]) => void;
   saveSupplementsList: (items: SupplementItem[]) => void;
+  addSupplementItem: (payload: {
+    name: string;
+    shift?: SupplementShift;
+    time?: string;
+    days?: number[];
+  }) => SupplementItem | null;
+  removeSupplementByName: (name: string) => boolean;
 
   updateBuiltinScreen: (id: BuiltinTabId, patch: Partial<BuiltinScreenPref>) => void;
   createCustomScreen: (payload: CreateCustomScreenPayload) => string | null;
@@ -552,6 +570,7 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
     selectedGoalCategory: 'Todas',
     quoteIndex: 0,
     isGeminiModalOpen: false,
+    geminiAutoStartVoice: false,
     syncStatus: initialIntegrations.firebaseUrl ? 'ok' : 'local',
     syncLabel: initialIntegrations.firebaseUrl ? 'Nuvem pronta' : 'Salvo local',
     toast: null,
@@ -585,7 +604,16 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
     setSelectedGoalCategory: (cat) => set({ selectedGoalCategory: cat }),
     jumpToGoalCategory: (cat) => set({ selectedGoalCategory: cat, activeTab: 'metas' }),
     nextQuote: () => set((state) => ({ quoteIndex: (state.quoteIndex + 1) % QUOTES.length })),
-    setGeminiModalOpen: (open) => set({ isGeminiModalOpen: open }),
+    setGeminiModalOpen: (open) =>
+      set({
+        isGeminiModalOpen: open,
+        ...(open ? {} : { geminiAutoStartVoice: false }),
+      }),
+    openGeminiModal: (options) =>
+      set({
+        isGeminiModalOpen: true,
+        geminiAutoStartVoice: Boolean(options?.autoStartVoice),
+      }),
     setSyncStatus: (status, label) => set({ syncStatus: status, syncLabel: label }),
 
     showToast: (message, options) => {
@@ -1022,6 +1050,53 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
       }));
     },
 
+    updateGoalStep: (goalId, stepId, text) => {
+      const clean = text.trim();
+      if (!clean) return;
+      commit((state) => ({
+        goals: state.goals.map((g) =>
+          g.id === goalId
+            ? {
+                ...g,
+                steps: g.steps.map((s) => (s.id === stepId ? { ...s, text: clean } : s)),
+              }
+            : g
+        ),
+      }));
+      get().showToast('Passo atualizado!');
+    },
+
+    deleteGoalStep: (goalId, stepId) => {
+      const targetGoal = get().goals.find((g) => g.id === goalId);
+      if (!targetGoal) return;
+      const removedIndex = targetGoal.steps.findIndex((s) => s.id === stepId);
+      if (removedIndex < 0) return;
+      const removedStep = targetGoal.steps[removedIndex];
+
+      commit((state) => ({
+        goals: state.goals.map((g) =>
+          g.id === goalId
+            ? { ...g, steps: g.steps.filter((s) => s.id !== stepId) }
+            : g
+        ),
+      }));
+
+      get().showToast('Passo removido.', {
+        onUndo: () => {
+          commit((state) => ({
+            goals: state.goals.map((g) => {
+              if (g.id !== goalId) return g;
+              if (g.steps.some((s) => s.id === removedStep.id)) return g;
+              const nextSteps = [...g.steps];
+              nextSteps.splice(Math.min(removedIndex, nextSteps.length), 0, removedStep);
+              return { ...g, steps: nextSteps };
+            }),
+          }));
+          get().showToast('Passo restaurado.');
+        },
+      });
+    },
+
     adjustGoalQuantity: (goalId, delta) => {
       commit((state) => ({
         goals: state.goals.map((g) => {
@@ -1064,7 +1139,13 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
 
     updateIntegrations: (patch) => {
       set((state) => {
-        const next: LocalIntegrations = { ...state.integrations, ...patch };
+        const next: LocalIntegrations = {
+          ...state.integrations,
+          ...patch,
+          ...(patch.geminiModel !== undefined
+            ? { geminiModel: normalizeGeminiModel(patch.geminiModel) }
+            : {}),
+        };
         persistIntegrations(next);
         return { integrations: next };
       });
@@ -1161,12 +1242,16 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
 
     saveSupplementsList: (items) => {
       const cleaned = items
-        .map((item) => ({
-          id: item.id && item.id.trim() ? item.id : uid(),
-          name: item.name.trim(),
-          ...(item.shift ? { shift: item.shift } : {}),
-          ...(item.time && /^\d{2}:\d{2}$/.test(item.time.trim()) ? { time: item.time.trim() } : {}),
-        }))
+        .map((item) => {
+          const days = normalizeSupplementDays(item.days);
+          return {
+            id: item.id && item.id.trim() ? item.id : uid(),
+            name: item.name.trim(),
+            ...(item.shift ? { shift: item.shift } : {}),
+            ...(item.time && /^\d{2}:\d{2}$/.test(item.time.trim()) ? { time: item.time.trim() } : {}),
+            ...(days ? { days } : {}),
+          };
+        })
         .filter((item) => item.name.length > 0);
 
       commit((state) => ({
@@ -1176,6 +1261,116 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
         ),
       }));
       get().showToast('Lista de suplementos salva!');
+    },
+
+    addSupplementItem: ({ name, shift, time, days }) => {
+      const cleanName = name.trim();
+      if (!cleanName) return null;
+      const cleanTime = time && /^\d{2}:\d{2}$/.test(time.trim()) ? time.trim() : undefined;
+      const cleanDays = normalizeSupplementDays(days);
+      const normName = cleanName
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+
+      const prevSupplements = get().supplements;
+      const existing = prevSupplements.find(
+        (s) =>
+          s.name
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '') === normName
+      );
+
+      let savedItem: SupplementItem;
+      if (existing) {
+        savedItem = {
+          id: existing.id,
+          name: cleanName,
+          ...(shift ? { shift } : {}),
+          ...(cleanTime ? { time: cleanTime } : {}),
+          ...(cleanDays ? { days: cleanDays } : {}),
+        };
+      } else {
+        savedItem = {
+          id: uid(),
+          name: cleanName,
+          ...(shift ? { shift } : {}),
+          ...(cleanTime ? { time: cleanTime } : {}),
+          ...(cleanDays ? { days: cleanDays } : {}),
+        };
+      }
+
+      commit((state) => {
+        const nextList = existing
+          ? state.supplements.map((s) => (s.id === existing.id ? savedItem : s))
+          : [...state.supplements, savedItem];
+        return {
+          supplements: nextList,
+          habits: state.habits.map((h) =>
+            h.id === 'suplementos' ? { ...h, target: Math.max(1, nextList.length) } : h
+          ),
+        };
+      });
+
+      get().showToast(
+        existing ? `Suplemento "${cleanName}" atualizado!` : `Suplemento "${cleanName}" adicionado!`,
+        {
+          onUndo: () => {
+            commit((state) => ({
+              supplements: prevSupplements,
+              habits: state.habits.map((h) =>
+                h.id === 'suplementos' ? { ...h, target: Math.max(1, prevSupplements.length) } : h
+              ),
+            }));
+            get().showToast('Alteração desfeita.');
+          },
+        }
+      );
+
+      return savedItem;
+    },
+
+    removeSupplementByName: (name) => {
+      const normTarget = name
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      if (!normTarget) return false;
+
+      const prevSupplements = get().supplements;
+      const target = prevSupplements.find((s) => {
+        const sNorm = s.name
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        return sNorm === normTarget || sNorm.includes(normTarget);
+      });
+      if (!target) return false;
+
+      commit((state) => {
+        const nextList = state.supplements.filter((s) => s.id !== target.id);
+        return {
+          supplements: nextList,
+          habits: state.habits.map((h) =>
+            h.id === 'suplementos' ? { ...h, target: Math.max(1, nextList.length) } : h
+          ),
+        };
+      });
+
+      get().showToast(`Suplemento "${target.name}" removido.`, {
+        onUndo: () => {
+          commit((state) => ({
+            supplements: prevSupplements,
+            habits: state.habits.map((h) =>
+              h.id === 'suplementos' ? { ...h, target: Math.max(1, prevSupplements.length) } : h
+            ),
+          }));
+          get().showToast('Suplemento restaurado.');
+        },
+      });
+      return true;
     },
 
     updateBuiltinScreen: (id, patch) => {

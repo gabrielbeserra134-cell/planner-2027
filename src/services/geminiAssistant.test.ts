@@ -1,8 +1,12 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePlannerStore } from '@/store/usePlannerStore';
 import { parseDateKey } from '@/utils/date';
 import { countWeeklyWorkouts, getDayRatio } from '@/utils/selectors';
-import { handleLocalCommand, runGeminiRequest } from './geminiAssistant';
+import {
+  executeStructuredActions,
+  handleLocalCommand,
+  runGeminiRequest,
+} from './geminiAssistant';
 
 const memoryStorage = new Map<string, string>();
 Object.defineProperty(globalThis, 'localStorage', {
@@ -27,7 +31,7 @@ describe('geminiAssistant PT-BR local commands & store sync', () => {
       firebaseUrl: '',
       firebasePath: 'planner2027',
       geminiApiKey: '',
-      geminiModel: 'gemini-2.5-flash',
+      geminiModel: 'gemini-3.5-flash-lite',
     });
   });
 
@@ -178,5 +182,487 @@ describe('geminiAssistant PT-BR local commands & store sync', () => {
     expect(res.usedApi).toBe(false);
     expect(res.reply).toContain('0,50 L');
     expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.agua).toBe(0.5);
+  });
+
+  it('adds a supplement with Seg–Sex schedule and shift via PT-BR command', () => {
+    const res = handleLocalCommand('Adicione o suplemento Vitamina C de segunda a sexta pela manhã');
+
+    expect(res.reply).toContain('Vitamina C');
+    expect(res.reply).toContain('Manhã');
+    expect(res.reply).toContain('Seg–Sex');
+
+    const created = usePlannerStore.getState().supplements.find((s) => s.name === 'Vitamina C');
+    expect(created).toBeDefined();
+    expect(created?.shift).toBe('manha');
+    expect(created?.days).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('executes structured Gemini actions and rejects financial categories', () => {
+    const store = usePlannerStore.getState();
+    const screenId = store.createCustomScreen({
+      name: 'Compras',
+      type: 'checklist',
+      blockTitle: 'Mercado',
+    })!;
+
+    const summaries = executeStructuredActions([
+      {
+        type: 'add_supplement',
+        name: 'Zinco',
+        shift: 'noite',
+        time: '21:00',
+        days: [1, 3, 5],
+      },
+      {
+        type: 'add_checklist_item',
+        screenName: 'Compras',
+        text: 'Aveia',
+      },
+      {
+        type: 'add_goal',
+        title: 'Guardar dinheiro',
+        category: 'Finanças' as never,
+      },
+    ]);
+
+    expect(summaries).toHaveLength(2);
+    const state = usePlannerStore.getState();
+    expect(state.supplements.some((s) => s.name === 'Zinco' && s.time === '21:00')).toBe(true);
+    expect(
+      state.customScreens.find((s) => s.id === screenId)?.blocks[0].items?.map((i) => i.text)
+    ).toContain('Aveia');
+    expect(state.goals.some((g) => g.title === 'Guardar dinheiro')).toBe(false);
+  });
+
+  it('does not add conversational questions like "Me explique sobre disciplina" to Agenda offline', () => {
+    const beforeCount = usePlannerStore.getState().tasks.length;
+    const res = handleLocalCommand('Me explique sobre disciplina');
+
+    expect(res.actions).toHaveLength(0);
+    expect(usePlannerStore.getState().tasks.length).toBe(beforeCount);
+    expect(res.reply).toContain('pergunta aberta');
+  });
+
+  it('filters out thought parts and returns conversational reply without adding a task', async () => {
+    usePlannerStore.getState().updateIntegrations({
+      geminiApiKey: 'test-key-local',
+      geminiModel: 'gemini-3.5-flash-lite',
+    });
+    const beforeCount = usePlannerStore.getState().tasks.length;
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { thought: true, text: 'raciocínio interno' },
+                  {
+                    text: JSON.stringify({
+                      reply: 'Disciplina é fazer o que precisa ser feito mesmo sem vontade.',
+                      actions: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    try {
+      const res = await runGeminiRequest('Me explique sobre disciplina');
+      expect(res.usedApi).toBe(true);
+      expect(res.actions).toHaveLength(0);
+      expect(res.reply).toBe('Disciplina é fazer o que precisa ser feito mesmo sem vontade.');
+      expect(usePlannerStore.getState().tasks.length).toBe(beforeCount);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('surfaces Gemini HTTP errors clearly without dumping conversational prompts into Agenda', async () => {
+    usePlannerStore.getState().updateIntegrations({
+      geminiApiKey: 'invalid-key',
+      geminiModel: 'gemini-3.5-flash-lite',
+    });
+    const beforeCount = usePlannerStore.getState().tasks.length;
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: { message: 'API key not valid.' },
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    try {
+      const res = await runGeminiRequest('Me explique sobre disciplina');
+      expect(res.usedApi).toBe(false);
+      expect(res.actions).toHaveLength(0);
+      expect(res.reply).toContain('HTTP 400');
+      expect(res.reply).toContain('API key not valid.');
+      expect(usePlannerStore.getState().tasks.length).toBe(beforeCount);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('marks multiple supplements as taken for "A vitamina D e a creatina já foram tomadas" without creating tasks', () => {
+    const beforeTasks = usePlannerStore.getState().tasks.length;
+    const res = handleLocalCommand('A vitamina D e a creatina já foram tomadas');
+
+    expect(res.reply).toContain('Vitamina D');
+    expect(res.reply).toContain('Creatina');
+    const state = usePlannerStore.getState();
+    expect(state.dailyLogs[TEST_DATE]?.suplementos?.sup_vit_d).toBe(true);
+    expect(state.dailyLogs[TEST_DATE]?.suplementos?.sup_creatina).toBe(true);
+    expect(state.tasks.length).toBe(beforeTasks);
+  });
+
+  it('handles "Em suplementos, adicione glutamina" without creating Agenda tasks', () => {
+    const beforeTasks = usePlannerStore.getState().tasks.length;
+    const res = handleLocalCommand('Em suplementos, adicione glutamina');
+
+    expect(res.reply).toContain('Glutamina');
+    const state = usePlannerStore.getState();
+    expect(state.supplements.some((s) => s.name === 'Glutamina')).toBe(true);
+    expect(state.tasks.length).toBe(beforeTasks);
+  });
+
+  it('adds goal "Viagem internacional" in Lazer for "Em metas, adicione a meta de uma viagem internacional"', () => {
+    const beforeTasks = usePlannerStore.getState().tasks.length;
+    const res = handleLocalCommand('Em metas, adicione a meta de uma viagem internacional');
+
+    expect(res.reply).toContain('Viagem internacional');
+    expect(res.reply).toContain('Lazer');
+    const state = usePlannerStore.getState();
+    expect(
+      state.goals.some((g) => g.title === 'Viagem internacional' && g.category === 'Lazer')
+    ).toBe(true);
+    expect(state.tasks.length).toBe(beforeTasks);
+  });
+
+  it('executes compound mark_supplement, goal category alias, and complete_task structured actions', () => {
+    const store = usePlannerStore.getState();
+    store.addTask({ text: 'Revisar projeto da sala', date: TEST_DATE, time: '14:00' });
+
+    const summaries = executeStructuredActions([
+      { type: 'mark_supplement', names: ['Vitamina D', 'Creatina'] },
+      { type: 'add_goal', title: 'Conhecer o Japão', category: 'Viagens' },
+      { type: 'complete_task', text: 'Revisar projeto da sala', done: true },
+    ]);
+
+    expect(summaries.length).toBe(4);
+    const state = usePlannerStore.getState();
+    expect(state.dailyLogs[TEST_DATE]?.suplementos?.sup_vit_d).toBe(true);
+    expect(state.dailyLogs[TEST_DATE]?.suplementos?.sup_creatina).toBe(true);
+    expect(state.goals.some((g) => g.title === 'Conhecer o Japão' && g.category === 'Lazer')).toBe(true);
+    expect(state.tasks.find((t) => t.text === 'Revisar projeto da sala')?.done).toBe(true);
+  });
+
+  it('handles compound morning log "Bom dia, Gemini! Olha, acabei de tomar a minha creatina e o meu ômega e acabei de beber um copo de água" without creating tasks', () => {
+    const beforeTasks = usePlannerStore.getState().tasks.length;
+    const res = handleLocalCommand(
+      'Bom dia, Gemini! Olha, acabei de tomar a minha creatina e o meu ômega e acabei de beber um copo de água'
+    );
+
+    expect(res.reply).toContain('Creatina');
+    expect(res.reply).toContain('Ômega 3');
+    expect(res.reply).toContain('0,25 L');
+    const state = usePlannerStore.getState();
+    expect(state.dailyLogs[TEST_DATE]?.suplementos?.sup_creatina).toBe(true);
+    expect(state.dailyLogs[TEST_DATE]?.suplementos?.sup_omega_3).toBe(true);
+    expect(state.dailyLogs[TEST_DATE]?.agua).toBe(0.25);
+    expect(state.tasks.length).toBe(beforeTasks);
+  });
+
+  it('handles natural supplement phrasing "Acabei de comprar whey. Então eu quero que você adicione aí nos meus suplementos uma dose de whey diariamente" without creating tasks', () => {
+    const beforeTasks = usePlannerStore.getState().tasks.length;
+    const res = handleLocalCommand(
+      'Acabei de comprar whey. Então eu quero que você adicione aí nos meus suplementos uma dose de whey diariamente'
+    );
+
+    expect(res.reply).toContain('Whey');
+    const state = usePlannerStore.getState();
+    expect(state.supplements.some((s) => s.name === 'Whey' && !s.days)).toBe(true);
+    expect(state.tasks.length).toBe(beforeTasks);
+  });
+
+  it('does not turn mid-sentence conversational prompt about disciplina into an Agenda task', () => {
+    const beforeTasks = usePlannerStore.getState().tasks.length;
+    const res = handleLocalCommand(
+      'Vamos lá, chat, vou fazer o teste mais uma vez: eu quero que você me explique sobre disciplina'
+    );
+
+    expect(res.actions).toHaveLength(0);
+    expect(res.reply).toContain('pergunta aberta');
+    expect(usePlannerStore.getState().tasks.length).toBe(beforeTasks);
+  });
+
+  it('does not add reading pages or Agenda tasks for "Chat, me fale um pouco sobre técnicas de leitura para manter o foco"', () => {
+    const beforeTasks = usePlannerStore.getState().tasks.length;
+    const beforeReading = usePlannerStore.getState().dailyLogs[TEST_DATE]?.leitura ?? 0;
+    const res = handleLocalCommand(
+      'Chat, me fale um pouco sobre técnicas de leitura para manter o foco'
+    );
+
+    expect(res.actions).toHaveLength(0);
+    expect(res.reply).toContain('pergunta aberta');
+    const state = usePlannerStore.getState();
+    expect(state.dailyLogs[TEST_DATE]?.leitura ?? 0).toBe(beforeReading);
+    expect(state.tasks.length).toBe(beforeTasks);
+  });
+
+  it('executes new full-access structured actions and forwards multi-turn history', async () => {
+    const store = usePlannerStore.getState();
+    store.addGoal({
+      title: 'Livros 2027',
+      category: 'Aprender',
+      type: 'quantity',
+      target: 12,
+      unit: 'livros',
+    });
+    store.addTask({ text: 'Ligação antiga', date: TEST_DATE, time: '10:00' });
+
+    const summaries = executeStructuredActions([
+      { type: 'adjust_goal_quantity', goalTitle: 'Livros 2027', delta: 2 },
+      { type: 'create_screen', name: 'Ideias', screenType: 'notes', blockTitle: 'Rascunhos' },
+      { type: 'append_note', screenName: 'Ideias', text: 'Focar em leitura matinal' },
+      { type: 'update_review', field: 'good', text: 'Constância nos treinos', rating: 9 },
+      { type: 'delete_task', text: 'Ligação antiga' },
+    ]);
+
+    expect(summaries).toHaveLength(5);
+    const state = usePlannerStore.getState();
+    expect(state.goals.find((g) => g.title === 'Livros 2027')?.current).toBe(2);
+    const ideas = state.customScreens.find((s) => s.name === 'Ideias');
+    expect(ideas?.type).toBe('notes');
+    expect(ideas?.blocks[0].content).toContain('Focar em leitura matinal');
+    const monthKey = TEST_DATE.slice(0, 7);
+    expect(state.reviews[monthKey]?.good).toContain('Constância nos treinos');
+    expect(state.reviews[monthKey]?.rating).toBe(9);
+    expect(state.tasks.some((t) => t.text === 'Ligação antiga')).toBe(false);
+
+    // Multi-turn history forwarded to Gemini API
+    store.updateIntegrations({
+      geminiApiKey: 'test-key-local',
+      geminiModel: 'gemini-3.5-flash-lite',
+    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify({ reply: 'Ótimo progresso!', actions: [] }) }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    try {
+      const apiRes = await runGeminiRequest('E agora, o que você sugere?', [
+        { role: 'user', text: 'Tomei creatina' },
+        { role: 'assistant', text: 'Marquei Creatina!', actions: ['Suplemento "Creatina" marcado!'] },
+      ]);
+      expect(apiRes.usedApi).toBe(true);
+      const sentBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body));
+      expect(sentBody.contents).toHaveLength(3);
+      expect(sentBody.contents[0].role).toBe('user');
+      expect(sentBody.contents[1].role).toBe('model');
+      expect(sentBody.contents[2].role).toBe('user');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('resets daily water to 0 for reset commands instead of adding volume or tasks', () => {
+    const beforeTasks = usePlannerStore.getState().tasks.length;
+    const phrases = ['Zerar a água, por favor', 'Pode zerar a água?', 'Limpar água'];
+
+    for (const phrase of phrases) {
+      handleLocalCommand('Bebi 1L de água');
+      expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.agua).toBe(1);
+
+      const res = handleLocalCommand(phrase);
+      expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.agua).toBe(0);
+      expect(res.reply).toContain('0,00 L');
+      expect(res.reply.toLowerCase()).toContain('zerada');
+      expect(usePlannerStore.getState().tasks.length).toBe(beforeTasks);
+    }
+  });
+
+  it('handles structured set_water 0 reset and negative add_water subtraction safely', () => {
+    handleLocalCommand('Bebi 1L de água');
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.agua).toBe(1);
+
+    const resetSummary = executeStructuredActions([{ type: 'set_water', liters: 0 }]);
+    expect(resetSummary).toEqual(['Água zerada (0,00 L)']);
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.agua).toBe(0);
+
+    // Subtração segura sem ficar negativo
+    const underflowSummary = executeStructuredActions([{ type: 'add_water', liters: -0.25 }]);
+    expect(underflowSummary).toEqual(['Água atualizada para 0,00 L']);
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.agua).toBe(0);
+
+    handleLocalCommand('Bebi 1L de água');
+    const subSummary = executeStructuredActions([{ type: 'add_water', liters: -0.25 }]);
+    expect(subSummary).toEqual(['Água atualizada para 0,75 L']);
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.agua).toBe(0.75);
+  });
+
+  it('removes matching Carreira goal even with noisy voice phrasing without creating Agenda tasks', () => {
+    const beforeTasks = usePlannerStore.getState().tasks.length;
+    const beforeGoals = usePlannerStore.getState().goals.length;
+    expect(
+      usePlannerStore.getState().goals.some((g) => g.title === 'Elevar padrão dos projetos na marcenaria')
+    ).toBe(true);
+
+    const res = handleLocalCommand(
+      'Remove a meta que está na aba Metas 2027, tem a aba Carreira e lá tem uma meta relacionada com a maçã de projetos. Remove essa meta para mim'
+    );
+
+    expect(res.reply).toContain('Elevar padrão dos projetos na marcenaria');
+    expect(res.reply).toContain('Carreira');
+    const state = usePlannerStore.getState();
+    expect(state.goals.length).toBe(beforeGoals - 1);
+    expect(state.goals.some((g) => g.title === 'Elevar padrão dos projetos na marcenaria')).toBe(false);
+    expect(state.tasks.length).toBe(beforeTasks);
+  });
+
+  it('executes full CRUD structured actions across goals, habits, reading, tasks, screens, and navigation', async () => {
+    const store = usePlannerStore.getState();
+    const targetGoal = store.goals.find((g) => g.category === 'Carreira')!;
+    store.addCustomHabit({ name: 'Alongamento', target: 1, unit: '' });
+    store.addTask({ text: 'Tarefa atrasada', date: '2027-02-01', time: '' });
+    store.addReading(TEST_DATE, 15);
+    const listScreenId = store.createCustomScreen({
+      name: 'Compras',
+      type: 'checklist',
+      blockTitle: 'Mercado',
+    })!;
+    const blockId = usePlannerStore
+      .getState()
+      .customScreens.find((s) => s.id === listScreenId)!.blocks[0].id;
+    store.addChecklistItem(listScreenId, blockId, 'Café');
+    store.addChecklistItem(listScreenId, blockId, 'Leite');
+    const leiteId = usePlannerStore
+      .getState()
+      .customScreens.find((s) => s.id === listScreenId)!
+      .blocks[0].items!.find((i) => i.text === 'Leite')!.id;
+    store.toggleChecklistItem(listScreenId, blockId, leiteId);
+
+    const summaries = executeStructuredActions([
+      { type: 'add_goal_step', goalId: targetGoal.id, stepText: 'Atualizar catálogo' },
+      { type: 'delete_goal', goalId: targetGoal.id },
+      { type: 'toggle_habit_active', name: 'Sem açúcar', active: false },
+      { type: 'set_habit_target', name: 'Água', target: 3 },
+      { type: 'remove_custom_habit', name: 'Alongamento' },
+      { type: 'set_reading', pages: 0 },
+      { type: 'bring_task_to_today', text: 'Tarefa atrasada' },
+      { type: 'clear_completed_checklist', screenName: 'Compras' },
+      { type: 'delete_checklist_item', screenName: 'Compras', text: 'Café' },
+      { type: 'rename_screen', screenName: 'Compras', newName: 'Mercado' },
+      { type: 'create_screen', name: 'Rascunhos', screenType: 'notes', blockTitle: 'Geral' },
+      { type: 'set_note', screenName: 'Rascunhos', text: 'Texto substituído' },
+      { type: 'delete_screen', screenName: 'Rascunhos' },
+      { type: 'navigate_tab', tab: 'Metas 2027' },
+      { type: 'set_date', date: '2027-03-15' },
+    ]);
+
+    expect(summaries.length).toBe(15);
+    const state = usePlannerStore.getState();
+    expect(state.goals.some((g) => g.id === targetGoal.id)).toBe(false);
+    expect(state.habits.find((h) => h.id === 'sem_acucar')?.active).toBe(false);
+    expect(state.habits.find((h) => h.id === 'agua')?.target).toBe(3);
+    expect(state.habits.some((h) => h.name === 'Alongamento')).toBe(false);
+    expect(state.dailyLogs[TEST_DATE]?.leitura).toBe(0);
+    expect(state.customScreens.find((s) => s.id === listScreenId)?.name).toBe('Mercado');
+    expect(state.customScreens.find((s) => s.id === listScreenId)?.blocks[0].items).toEqual([]);
+    expect(state.customScreens.some((s) => s.name === 'Rascunhos')).toBe(false);
+    expect(state.activeTab).toBe('metas');
+    expect(state.selectedDateKey).toBe('2027-03-15');
+
+    // Verify systemInstruction contains goal IDs, delete_goal, and anti-refusal rule
+    store.updateIntegrations({
+      geminiApiKey: 'test-key-local',
+      geminiModel: 'gemini-3.5-flash-lite',
+    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify({ reply: 'Pronto!', actions: [] }) }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    try {
+      await runGeminiRequest('Oi');
+      const sentBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body));
+      const sysText = String(sentBody.systemInstruction?.parts?.[0]?.text ?? '');
+      expect(sysText).toContain('delete_goal');
+      expect(sysText).toContain('[id=');
+      expect(sysText).toContain('NUNCA responda "como sou um assistente de texto');
+      expect(sysText).toContain('Correr 5 km contínuos com ritmo confortável');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('edits and deletes individual goal steps via structured actions and offline command without deleting the goal', () => {
+    const store = usePlannerStore.getState();
+    store.addGoal({
+      title: 'Estudar para projetos',
+      category: 'Carreira',
+      type: 'steps',
+      steps: ['Primeiro passo', 'Adquirir um curso', 'Estudar as aulas do curso'],
+    });
+    const beforeTasks = usePlannerStore.getState().tasks.length;
+    const goal = usePlannerStore.getState().goals.find((g) => g.title === 'Estudar para projetos')!;
+
+    const editSummary = executeStructuredActions([
+      {
+        type: 'edit_goal_step',
+        goalId: goal.id,
+        stepText: 'Adquirir um curso',
+        newText: 'Comprar curso de projetos',
+      },
+    ]);
+    expect(editSummary).toEqual([
+      'Passo atualizado para "Comprar curso de projetos" em "Estudar para projetos"!',
+    ]);
+    expect(
+      usePlannerStore
+        .getState()
+        .goals.find((g) => g.id === goal.id)
+        ?.steps.map((s) => s.text)
+    ).toContain('Comprar curso de projetos');
+
+    const delRes = handleLocalCommand("Exclua o passo 'Primeiro passo' da meta 'Estudar para projetos'");
+    expect(delRes.reply).toContain('Primeiro passo');
+    expect(delRes.reply).toContain('Estudar para projetos');
+
+    const state = usePlannerStore.getState();
+    const updatedGoal = state.goals.find((g) => g.id === goal.id);
+    expect(updatedGoal).toBeDefined();
+    expect(updatedGoal?.steps.map((s) => s.text)).toEqual([
+      'Comprar curso de projetos',
+      'Estudar as aulas do curso',
+    ]);
+    expect(state.tasks.length).toBe(beforeTasks);
   });
 });

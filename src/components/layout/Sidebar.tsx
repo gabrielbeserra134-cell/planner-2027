@@ -3,6 +3,7 @@ import {
   CalendarDays,
   Grid3x3,
   ListChecks,
+  Mic,
   SlidersHorizontal,
   Sparkles,
   StickyNote,
@@ -40,7 +41,7 @@ export function Sidebar() {
   const customScreens = usePlannerStore((s) => s.customScreens);
   const syncStatus = usePlannerStore((s) => s.syncStatus);
   const syncLabel = usePlannerStore((s) => s.syncLabel);
-  const setGeminiModalOpen = usePlannerStore((s) => s.setGeminiModalOpen);
+  const openGeminiModal = usePlannerStore((s) => s.openGeminiModal);
 
   const lockedSet = new Set<BuiltinTabId>(LOCKED_VISIBLE_TABS);
 
@@ -126,19 +127,35 @@ export function Sidebar() {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setGeminiModalOpen(true)}
-            className="w-full py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition hover:brightness-110 cursor-pointer"
-            style={{
-              background: 'var(--glass-strong)',
-              border: '1px solid var(--glass-border)',
-              color: 'var(--text-main)',
-            }}
-          >
-            <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-            Pedir ao Gemini
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => openGeminiModal()}
+              className="flex-1 min-w-0 py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition hover:brightness-110 cursor-pointer"
+              style={{
+                background: 'var(--glass-strong)',
+                border: '1px solid var(--glass-border)',
+                color: 'var(--text-main)',
+              }}
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <span className="truncate">Pedir ao Gemini</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openGeminiModal({ autoStartVoice: true })}
+              aria-label="Falar comando ao Gemini"
+              title="Falar comando por voz"
+              className="w-9 h-[38px] rounded-xl flex items-center justify-center shrink-0 transition hover:brightness-110 cursor-pointer"
+              style={{
+                background: 'var(--glass-strong)',
+                border: '1px solid var(--glass-border)',
+                color: 'var(--accent)',
+              }}
+            >
+              <Mic className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </GlassPanel>
     </aside>

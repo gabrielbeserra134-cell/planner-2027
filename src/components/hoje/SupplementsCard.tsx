@@ -2,7 +2,11 @@ import { Check, Pill } from 'lucide-react';
 import { GlassPanel } from '@/components/ui';
 import type { DailyLog, SupplementItem } from '@/types/planner';
 import { SUPPLEMENT_SHIFTS } from '@/utils/constants';
-import { getTakenSupplementsCount } from '@/utils/selectors';
+import {
+  formatSupplementDaysLabel,
+  getSupplementsForDate,
+  getTakenSupplementsCount,
+} from '@/utils/selectors';
 
 export interface SupplementsCardProps {
   supplements: SupplementItem[];
@@ -14,11 +18,13 @@ export interface SupplementsCardProps {
 const SHIFT_LABEL_MAP = new Map(SUPPLEMENT_SHIFTS.map((s) => [s.id, s.label]));
 
 function formatSupplementBadge(item: SupplementItem): string {
+  const parts: string[] = [];
   const shiftLabel = item.shift ? SHIFT_LABEL_MAP.get(item.shift) : undefined;
-  if (shiftLabel && item.time) return `${shiftLabel} · ${item.time}`;
-  if (shiftLabel) return shiftLabel;
-  if (item.time) return item.time;
-  return 'Diário';
+  if (shiftLabel) parts.push(shiftLabel);
+  if (item.time) parts.push(item.time);
+  const daysLabel = formatSupplementDaysLabel(item.days);
+  if (daysLabel) parts.push(daysLabel);
+  return parts.length ? parts.join(' · ') : 'Diário';
 }
 
 export function SupplementsCard({
@@ -27,9 +33,10 @@ export function SupplementsCard({
   dateKey,
   onToggleSupplement,
 }: SupplementsCardProps) {
+  const scheduled = getSupplementsForDate(supplements, dateKey);
   const takenMap = log.suplementos ?? {};
-  const takenCount = getTakenSupplementsCount(log, supplements);
-  const totalCount = supplements.length;
+  const takenCount = getTakenSupplementsCount(log, supplements, dateKey);
+  const totalCount = scheduled.length;
 
   return (
     <GlassPanel
@@ -48,11 +55,13 @@ export function SupplementsCard({
           <div className="min-w-0">
             <h3 className="font-bold text-base leading-tight">Suplementos</h3>
             <p className="text-xs tabular-nums" style={{ color: 'var(--text-subtle)' }}>
-              {totalCount === 0
+              {supplements.length === 0
                 ? 'Adicione itens em Do seu jeito'
-                : takenCount >= totalCount
-                  ? 'Todos tomados hoje!'
-                  : `${takenCount} de ${totalCount} tomados`}
+                : totalCount === 0
+                  ? 'Sem suplementos hoje'
+                  : takenCount >= totalCount
+                    ? 'Todos tomados hoje!'
+                    : `${takenCount} de ${totalCount} tomados`}
             </p>
           </div>
         </div>
@@ -69,7 +78,7 @@ export function SupplementsCard({
 
       {totalCount > 0 ? (
         <div className="grid grid-cols-2 gap-2.5">
-          {supplements.map((item) => {
+          {scheduled.map((item) => {
             const taken = Boolean(takenMap[item.id]);
             const badge = formatSupplementBadge(item);
 
@@ -130,7 +139,9 @@ export function SupplementsCard({
         </div>
       ) : (
         <div className="glass-sub p-4 text-center text-xs" style={{ color: 'var(--text-subtle)' }}>
-          Nenhum suplemento configurado ainda.
+          {supplements.length === 0
+            ? 'Nenhum suplemento configurado ainda.'
+            : 'Nenhum suplemento programado para este dia da semana.'}
         </div>
       )}
     </GlassPanel>

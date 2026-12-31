@@ -89,7 +89,7 @@ export function MonthHeatmapCalendar({
       const dateKey = toDateKey(new Date(year, month, day));
       const ratio = getDayRatio(habits, dailyLogs, dateKey, supplements);
       const log = dailyLogs[dateKey];
-      const doneCount = activeHabits.filter((h) => isHabitDone(h, log, supplements)).length;
+      const doneCount = activeHabits.filter((h) => isHabitDone(h, log, supplements, dateKey)).length;
       result.push({
         day,
         dateKey,

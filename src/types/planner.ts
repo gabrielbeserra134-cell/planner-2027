@@ -64,6 +64,8 @@ export interface SupplementItem {
   name: string;
   shift?: SupplementShift;
   time?: string; // HH:MM
+  /** Dias da semana (0 = Dom .. 6 = Sáb). Omitido/vazio = todos os dias. */
+  days?: number[];
 }
 
 export type NoSugarStatus = 'ok' | 'broke' | null;

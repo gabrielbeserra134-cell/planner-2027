@@ -112,7 +112,7 @@ export function HeroCard() {
   const log = dailyLogs[selectedDateKey]
     ? { ...getDefaultDailyLog(), ...dailyLogs[selectedDateKey] }
     : getDefaultDailyLog();
-  const doneCount = activeHabits.filter((h) => isHabitDone(h, log, supplements)).length;
+  const doneCount = activeHabits.filter((h) => isHabitDone(h, log, supplements, selectedDateKey)).length;
 
   const handleScrollToCard = (habitId: string) => {
     const el = document.getElementById(`card-${habitId}`);
@@ -194,8 +194,8 @@ export function HeroCard() {
           style={{ borderColor: 'var(--glass-border)' }}
         >
           {activeHabits.map((h) => {
-            const prog = getHabitProgress(h, log, supplements);
-            const done = isHabitDone(h, log, supplements);
+            const prog = getHabitProgress(h, log, supplements, selectedDateKey);
+            const done = isHabitDone(h, log, supplements, selectedDateKey);
             const shortVal = formatHabitShortVal(h, log, dailyLogs, selectedDateKey, supplements);
             const ringColor = HABIT_ACCENT_VAR[h.type] ?? 'var(--accent)';
 

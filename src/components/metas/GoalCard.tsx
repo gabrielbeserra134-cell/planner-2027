@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Check, Pencil, Trash2, X } from 'lucide-react';
 import { CheckCircle, GlassPanel } from '@/components/ui';
 import type { GoalItem } from '@/types/planner';
 import { getGoalProgress } from '@/utils/selectors';
@@ -9,6 +9,8 @@ export interface GoalCardProps {
   onDelete: (goalId: string) => void;
   onToggleStep: (goalId: string, stepId: string) => void;
   onAddStep: (goalId: string, text: string) => void;
+  onUpdateStep: (goalId: string, stepId: string, text: string) => void;
+  onDeleteStep: (goalId: string, stepId: string) => void;
   onAdjustQuantity: (goalId: string, delta: number) => void;
 }
 
@@ -17,10 +19,33 @@ export function GoalCard({
   onDelete,
   onToggleStep,
   onAddStep,
+  onUpdateStep,
+  onDeleteStep,
   onAdjustQuantity,
 }: GoalCardProps) {
   const [newStepText, setNewStepText] = useState('');
+  const [editingStepId, setEditingStepId] = useState<string | null>(null);
+  const [editingStepText, setEditingStepText] = useState('');
   const pct = getGoalProgress(goal);
+
+  const startEditStep = (stepId: string, currentText: string) => {
+    setEditingStepId(stepId);
+    setEditingStepText(currentText);
+  };
+
+  const cancelEditStep = () => {
+    setEditingStepId(null);
+    setEditingStepText('');
+  };
+
+  const handleEditStepSubmit = (e: FormEvent<HTMLFormElement>, stepId: string) => {
+    e.preventDefault();
+    const trimmed = editingStepText.trim();
+    if (trimmed) {
+      onUpdateStep(goal.id, stepId, trimmed);
+    }
+    cancelEditStep();
+  };
 
   const handleAddStepSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -157,27 +182,95 @@ export function GoalCard({
       </div>
 
       <div className="flex flex-col gap-2">
-        {goal.steps.map((step) => (
-          <div key={step.id} className="flex items-start gap-2.5 text-xs min-w-0">
-            <CheckCircle
-              checked={step.done}
-              size="sm"
-              className="mt-0.5"
-              onClick={() => onToggleStep(goal.id, step.id)}
-              aria-label={`Marcar passo ${step.text}`}
-            />
-            <button
-              type="button"
-              onClick={() => onToggleStep(goal.id, step.id)}
-              className={`text-left leading-relaxed min-w-0 flex-1 break-words cursor-pointer bg-transparent border-0 p-0 ${
-                step.done ? 'line-through opacity-60' : ''
-              }`}
-              style={{ color: 'var(--text-main)' }}
-            >
-              {step.text}
-            </button>
-          </div>
-        ))}
+        {goal.steps.length > 0 ? (
+          goal.steps.map((step) =>
+            editingStepId === step.id ? (
+              <form
+                key={step.id}
+                onSubmit={(e) => handleEditStepSubmit(e, step.id)}
+                className="flex items-center gap-1.5 min-w-0"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  value={editingStepText}
+                  onChange={(e) => setEditingStepText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      cancelEditStep();
+                    }
+                  }}
+                  aria-label={`Novo texto para o passo ${step.text}`}
+                  className="pill-input flex-1 min-w-0 px-2.5 py-1 text-xs"
+                />
+                <button
+                  type="submit"
+                  aria-label="Salvar passo"
+                  title="Salvar passo"
+                  className="btn-accent p-1.5 rounded-lg flex-shrink-0"
+                >
+                  <Check className="w-3 h-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={cancelEditStep}
+                  aria-label="Cancelar edição"
+                  title="Cancelar edição"
+                  className="glass-sub p-1.5 rounded-lg cursor-pointer hover:brightness-110 flex-shrink-0"
+                >
+                  <X className="w-3 h-3" aria-hidden="true" />
+                </button>
+              </form>
+            ) : (
+              <div key={step.id} className="group flex items-start gap-2 text-xs min-w-0">
+                <CheckCircle
+                  checked={step.done}
+                  size="sm"
+                  className="mt-0.5"
+                  onClick={() => onToggleStep(goal.id, step.id)}
+                  aria-label={`Marcar passo ${step.text}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => onToggleStep(goal.id, step.id)}
+                  className={`text-left leading-relaxed min-w-0 flex-1 break-words cursor-pointer bg-transparent border-0 p-0 ${
+                    step.done ? 'line-through opacity-60' : ''
+                  }`}
+                  style={{ color: 'var(--text-main)' }}
+                >
+                  {step.text}
+                </button>
+                <div className="flex items-center gap-0.5 flex-shrink-0 opacity-75 sm:opacity-45 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                  <button
+                    type="button"
+                    onClick={() => startEditStep(step.id, step.text)}
+                    aria-label={`Editar passo ${step.text}`}
+                    title="Editar passo"
+                    className="p-1 rounded-md hover:bg-[var(--ring-track)] transition cursor-pointer"
+                    style={{ color: 'var(--text-subtle)' }}
+                  >
+                    <Pencil className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteStep(goal.id, step.id)}
+                    aria-label={`Excluir passo ${step.text}`}
+                    title="Excluir passo"
+                    className="p-1 rounded-md hover:bg-[var(--ring-track)] hover:text-rose-500 transition cursor-pointer"
+                    style={{ color: 'var(--text-subtle)' }}
+                  >
+                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )
+          )
+        ) : (
+          <p className="text-xs italic" style={{ color: 'var(--text-subtle)' }}>
+            Nenhum passo ainda. Adicione um passo abaixo.
+          </p>
+        )}
       </div>
 
       <form
