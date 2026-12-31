@@ -177,6 +177,7 @@ export interface PlannerSettings {
 export interface LocalIntegrations {
   firebaseUrl: string;
   firebasePath: string;
+  firebaseDisabled?: boolean;
   geminiApiKey: string;
   geminiModel: string;
 }

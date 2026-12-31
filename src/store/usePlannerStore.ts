@@ -275,19 +275,30 @@ function loadInitialIntegrations(): LocalIntegrations {
     const raw = localStorage.getItem(INTEGRATIONS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalIntegrations>;
+      const explicitlyDisabled = parsed.firebaseDisabled === true;
+      const savedUrl = typeof parsed.firebaseUrl === 'string' ? parsed.firebaseUrl.trim() : '';
       return {
-        firebaseUrl: typeof parsed.firebaseUrl === 'string' ? parsed.firebaseUrl : def.firebaseUrl,
-        firebasePath: typeof parsed.firebasePath === 'string' && parsed.firebasePath.trim() ? parsed.firebasePath : def.firebasePath,
+        firebaseUrl: explicitlyDisabled ? '' : savedUrl || def.firebaseUrl,
+        firebasePath:
+          typeof parsed.firebasePath === 'string' && parsed.firebasePath.trim()
+            ? parsed.firebasePath
+            : def.firebasePath,
+        ...(explicitlyDisabled ? { firebaseDisabled: true } : {}),
         geminiApiKey: typeof parsed.geminiApiKey === 'string' ? parsed.geminiApiKey : def.geminiApiKey,
-        geminiModel: typeof parsed.geminiModel === 'string' && parsed.geminiModel.trim() ? parsed.geminiModel : def.geminiModel,
+        geminiModel:
+          typeof parsed.geminiModel === 'string' && parsed.geminiModel.trim()
+            ? parsed.geminiModel
+            : def.geminiModel,
       };
     }
 
     const legacyRaw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (legacyRaw) {
       const parsed = JSON.parse(legacyRaw) as { settings?: Partial<LocalIntegrations> };
+      const legacyUrl =
+        typeof parsed?.settings?.firebaseUrl === 'string' ? parsed.settings.firebaseUrl.trim() : '';
       const migrated: LocalIntegrations = {
-        firebaseUrl: typeof parsed?.settings?.firebaseUrl === 'string' ? parsed.settings.firebaseUrl : def.firebaseUrl,
+        firebaseUrl: legacyUrl || def.firebaseUrl,
         firebasePath:
           typeof parsed?.settings?.firebasePath === 'string' && parsed.settings.firebasePath.trim()
             ? parsed.settings.firebasePath

@@ -3,10 +3,13 @@ import { DEFAULT_SCREEN_PREFS } from '@/utils/constants';
 import { addDays, toDateKey, uid } from '@/utils/date';
 import { getDefaultDailyLog } from '@/utils/selectors';
 
+export const DEFAULT_FIREBASE_URL = 'https://cerebro-dois-default-rtdb.firebaseio.com';
+export const DEFAULT_FIREBASE_PATH = 'planner2027';
+
 export function getDefaultIntegrations(): LocalIntegrations {
   return {
-    firebaseUrl: '',
-    firebasePath: 'planner2027',
+    firebaseUrl: DEFAULT_FIREBASE_URL,
+    firebasePath: DEFAULT_FIREBASE_PATH,
     geminiApiKey: '',
     geminiModel: 'gemini-2.5-flash',
   };

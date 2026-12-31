@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { getNoSugarStats } from '@/utils/selectors';
+import { DEFAULT_FIREBASE_PATH, DEFAULT_FIREBASE_URL, getDefaultIntegrations } from './seed';
 import { usePlannerStore } from './usePlannerStore';
 
 // Mock minimal localStorage for Node test environment
@@ -210,5 +211,23 @@ describe('usePlannerStore', () => {
 
     screen = usePlannerStore.getState().customScreens.find((s) => s.id === screenId)!;
     expect(screen.blocks[0].items?.map((i) => i.text)).toEqual(['Aveia']);
+  });
+
+  it('pre-configures default Firebase RTDB URL and /planner2027 path while keeping secrets local', () => {
+    const defaults = getDefaultIntegrations();
+    expect(defaults.firebaseUrl).toBe(DEFAULT_FIREBASE_URL);
+    expect(defaults.firebasePath).toBe(DEFAULT_FIREBASE_PATH);
+    expect(defaults.firebaseUrl).toBe('https://cerebro-dois-default-rtdb.firebaseio.com');
+    expect(defaults.firebasePath).toBe('planner2027');
+
+    usePlannerStore.getState().updateIntegrations({
+      ...defaults,
+      geminiApiKey: 'AIzaLocalOnlyKey',
+    });
+
+    const payload = usePlannerStore.getState().getCloudPayload();
+    const serialized = JSON.stringify(payload);
+    expect(serialized).not.toContain('AIzaLocalOnlyKey');
+    expect(serialized).not.toContain('cerebro-dois-default-rtdb.firebaseio.com');
   });
 });

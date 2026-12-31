@@ -161,6 +161,7 @@ export function AjustesView() {
     updateIntegrations({
       firebaseUrl: cleanUrl,
       firebasePath: cleanPath,
+      firebaseDisabled: !cleanUrl,
     });
     setFirebaseUrlInput(cleanUrl);
     setFirebasePathInput(cleanPath);
@@ -191,6 +192,7 @@ export function AjustesView() {
       updateIntegrations({
         firebaseUrl: cleanUrl,
         firebasePath: cleanPath,
+        firebaseDisabled: !cleanUrl,
       });
     }
 
@@ -831,7 +833,7 @@ export function AjustesView() {
                   type="url"
                   value={firebaseUrlInput}
                   onChange={(e) => setFirebaseUrlInput(e.target.value)}
-                  placeholder="https://seu-projeto-default-rtdb.firebaseio.com"
+                  placeholder="https://cerebro-dois-default-rtdb.firebaseio.com"
                   className="pill-input w-full px-3.5 py-2.5 text-sm"
                 />
               </div>
