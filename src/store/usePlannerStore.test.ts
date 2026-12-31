@@ -311,4 +311,27 @@ describe('usePlannerStore', () => {
       'Estudar as aulas do curso',
     ]);
   });
+
+  it('keeps updatedAt monotonic across future-clock remote merges and avoids bumping it on markSyncedAt', () => {
+    const store = usePlannerStore.getState();
+    const base = store.getCloudPayload();
+    const futureTs = Date.now() + 60_000;
+
+    const merged = store.mergeRemoteData({
+      ...base,
+      updatedAt: futureTs,
+      settings: { ...base.settings, lastSync: null },
+    });
+    expect(merged).toBe(true);
+    expect(usePlannerStore.getState().updatedAt).toBe(futureTs);
+    expect(usePlannerStore.getState().settings.lastSync).toBeTruthy();
+
+    const syncIso = '2027-01-01T12:00:00.000Z';
+    usePlannerStore.getState().markSyncedAt(syncIso);
+    expect(usePlannerStore.getState().settings.lastSync).toBe(syncIso);
+    expect(usePlannerStore.getState().updatedAt).toBe(futureTs);
+
+    usePlannerStore.getState().addTask({ text: 'Depois do merge', date: '2027-01-02' });
+    expect(usePlannerStore.getState().updatedAt).toBe(futureTs + 1);
+  });
 });

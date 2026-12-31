@@ -548,8 +548,8 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
     updater: (state: PlannerStoreState) => Partial<PlannerData>,
     options?: { skipCloud?: boolean }
   ) => {
-    const updatedAt = Date.now();
     set((state) => {
+      const updatedAt = Math.max(Date.now(), state.updatedAt + 1);
       const partial = updater(state);
       const nextState = { ...state, ...partial, updatedAt };
       const domain = extractDomainData(nextState, updatedAt);
@@ -1622,12 +1622,13 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
     },
 
     markSyncedAt: (isoTimestamp) => {
-      commit(
-        (state) => ({
-          settings: { ...state.settings, lastSync: isoTimestamp },
-        }),
-        { skipCloud: true }
-      );
+      set((state) => {
+        const nextSettings = { ...state.settings, lastSync: isoTimestamp };
+        const nextState = { ...state, settings: nextSettings };
+        const domain = extractDomainData(nextState, state.updatedAt);
+        persistPlannerData(domain, true);
+        return { settings: nextSettings };
+      });
     },
 
     importBackupData: (raw) => {
@@ -1645,6 +1646,9 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
       if (remoteUpdatedAt <= get().updatedAt) return false;
       const merged = hydratePlannerData(remote, createSeedState());
       merged.updatedAt = remoteUpdatedAt;
+      if (!merged.settings.lastSync) {
+        merged.settings = { ...merged.settings, lastSync: new Date().toISOString() };
+      }
       persistPlannerData(merged, true);
       set(merged);
       return true;

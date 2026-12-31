@@ -1,10 +1,19 @@
 import { registerCloudPushHandler, usePlannerStore } from '@/store/usePlannerStore';
 
 const DEFAULT_FIREBASE_PATH = 'planner2027';
-const PUSH_DEBOUNCE_MS = 900;
+const PUSH_DEBOUNCE_MS = 400;
+const FALLBACK_POLL_MS = 15_000;
+const RECONNECT_BACKOFF_MS = [3_000, 6_000, 12_000, 20_000] as const;
 
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let pullInFlight: Promise<boolean> | null = null;
+
+// Estado do canal SSE (Server-Sent Events) em tempo real
+let eventSource: EventSource | null = null;
+let activeStreamEndpoint = '';
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectAttempt = 0;
+let fallbackPollTimer: ReturnType<typeof setInterval> | null = null;
 
 function sanitizeFirebasePath(rawPath?: string): string {
   const cleaned = (rawPath ?? '')
@@ -12,6 +21,30 @@ function sanitizeFirebasePath(rawPath?: string): string {
     .replace(/^\/+|\/+$/g, '')
     .replace(/\.json$/i, '');
   return cleaned || DEFAULT_FIREBASE_PATH;
+}
+
+function isStreamOpen(): boolean {
+  return Boolean(eventSource && eventSource.readyState === 1);
+}
+
+function setConnectedStatus(): void {
+  usePlannerStore.getState().setSyncStatus('ok', isStreamOpen() ? 'Tempo real' : 'Nuvem ok');
+}
+
+function closeRealtimeStream(): void {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (eventSource) {
+    try {
+      eventSource.close();
+    } catch {
+      // ignora erro ao fechar stream já encerrado
+    }
+    eventSource = null;
+  }
+  activeStreamEndpoint = '';
 }
 
 /**
@@ -77,7 +110,7 @@ export async function pushToFirebase(): Promise<boolean> {
 
     const latestState = usePlannerStore.getState();
     latestState.markSyncedAt(syncedAt);
-    latestState.setSyncStatus('ok', 'Nuvem ok');
+    setConnectedStatus();
     return true;
   } catch {
     usePlannerStore.getState().setSyncStatus('err', 'Offline / Erro');
@@ -90,7 +123,10 @@ export async function pushToFirebase(): Promise<boolean> {
  * remote.updatedAt for mais recente que o estado local, preservando
  * integralmente `integrations` locais.
  */
-export async function pullFromFirebase(showFeedback = false): Promise<boolean> {
+export async function pullFromFirebase(
+  showFeedback = false,
+  options?: { silent?: boolean }
+): Promise<boolean> {
   if (pullInFlight) {
     return pullInFlight;
   }
@@ -107,7 +143,9 @@ export async function pullFromFirebase(showFeedback = false): Promise<boolean> {
       return false;
     }
 
-    state.setSyncStatus('syncing', 'Baixando...');
+    if (!options?.silent) {
+      state.setSyncStatus('syncing', 'Baixando...');
+    }
 
     try {
       const res = await fetch(endpoint, { method: 'GET' });
@@ -119,22 +157,21 @@ export async function pullFromFirebase(showFeedback = false): Promise<boolean> {
       const latestState = usePlannerStore.getState();
       const updated = latestState.mergeRemoteData(remote);
 
-      if (updated) {
-        latestState.markSyncedAt(new Date().toISOString());
-        if (showFeedback) {
-          latestState.showToast('Atualizado da nuvem!');
-        }
+      if (updated && showFeedback) {
+        latestState.showToast('Atualizado da nuvem!');
       } else if (showFeedback) {
         latestState.showToast(
           remote ? 'Já está na versão mais recente.' : 'Nenhum dado encontrado na nuvem ainda.'
         );
       }
 
-      usePlannerStore.getState().setSyncStatus('ok', 'Nuvem ok');
+      setConnectedStatus();
       return true;
     } catch {
       const latestState = usePlannerStore.getState();
-      latestState.setSyncStatus('err', 'Erro no sync');
+      if (!options?.silent) {
+        latestState.setSyncStatus('err', 'Erro no sync');
+      }
       if (showFeedback) {
         latestState.showToast('Não foi possível conectar ao Firebase.');
       }
@@ -150,7 +187,7 @@ export async function pullFromFirebase(showFeedback = false): Promise<boolean> {
 }
 
 /**
- * Agenda envio automático com debounce de 900ms após alterações locais.
+ * Agenda envio automático com debounce curto após alterações locais.
  */
 export function scheduleCloudPush(): void {
   if (syncTimer) {
@@ -171,19 +208,168 @@ export function scheduleCloudPush(): void {
 }
 
 /**
- * Inicializa a sincronização automática conectando `scheduleCloudPush` à store
- * e executando um pull inicial silencioso caso exista URL configurada.
- * Retorna função de limpeza compatível com useEffect.
+ * Abre (ou mantém) um canal SSE (EventSource) nativo no Firebase RTDB.
+ * Qualquer alteração feita em outro aparelho atualiza a tela instantaneamente sem F5.
+ */
+export function connectRealtimeStream(): void {
+  const endpoint = getFirebaseEndpoint();
+  if (!endpoint) {
+    closeRealtimeStream();
+    return;
+  }
+
+  if (typeof EventSource === 'undefined') {
+    return;
+  }
+
+  // Já conectado ou conectando ao mesmo endpoint
+  if (eventSource && activeStreamEndpoint === endpoint && eventSource.readyState !== 2) {
+    return;
+  }
+
+  closeRealtimeStream();
+  activeStreamEndpoint = endpoint;
+
+  const es = new EventSource(endpoint);
+  eventSource = es;
+
+  es.onopen = () => {
+    if (eventSource !== es) return;
+    reconnectAttempt = 0;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    usePlannerStore.getState().setSyncStatus('ok', 'Tempo real');
+  };
+
+  es.addEventListener('put', (evt) => {
+    if (eventSource !== es) return;
+    try {
+      const rawData = (evt as MessageEvent<string>).data;
+      if (!rawData) return;
+      const payload = JSON.parse(rawData) as { path?: string; data?: unknown };
+      if (payload.path === '/' && payload.data && typeof payload.data === 'object') {
+        usePlannerStore.getState().mergeRemoteData(payload.data);
+        setConnectedStatus();
+      } else if (payload.path && payload.path !== '/') {
+        void pullFromFirebase(false, { silent: true });
+      }
+    } catch {
+      // ignora payload malformado sem derrubar o stream
+    }
+  });
+
+  es.addEventListener('patch', () => {
+    if (eventSource !== es) return;
+    void pullFromFirebase(false, { silent: true });
+  });
+
+  es.addEventListener('cancel', () => {
+    if (eventSource !== es) return;
+    closeRealtimeStream();
+  });
+
+  es.addEventListener('auth_revoked', () => {
+    if (eventSource !== es) return;
+    closeRealtimeStream();
+  });
+
+  es.onerror = () => {
+    if (eventSource !== es) return;
+    try {
+      es.close();
+    } catch {
+      // ignora
+    }
+    eventSource = null;
+    activeStreamEndpoint = '';
+
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+    }
+
+    const delay =
+      RECONNECT_BACKOFF_MS[Math.min(reconnectAttempt, RECONNECT_BACKOFF_MS.length - 1)];
+    reconnectAttempt += 1;
+
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (getFirebaseEndpoint() === endpoint) {
+        connectRealtimeStream();
+      }
+    }, delay);
+  };
+}
+
+/**
+ * Inicializa a sincronização automática em tempo real:
+ * - push com debounce curto (400 ms)
+ * - pull inicial + listener SSE nativo (EventSource)
+ * - reconexão e catch-up quando a aba volta a ficar visível/online
+ * - fallback de polling (15 s) somente se o stream SSE estiver fechado
  */
 export function initFirebaseSync(): () => void {
   registerCloudPushHandler(() => {
     scheduleCloudPush();
   });
 
-  if (getFirebaseEndpoint()) {
+  let lastWatchedEndpoint = getFirebaseEndpoint();
+
+  if (lastWatchedEndpoint) {
     void pullFromFirebase(false);
+    connectRealtimeStream();
   } else {
+    closeRealtimeStream();
     usePlannerStore.getState().setSyncStatus('local', 'Salvo local');
+  }
+
+  const unsubscribeStore = usePlannerStore.subscribe((state) => {
+    const nextEndpoint = getFirebaseEndpoint(
+      state.integrations.firebaseUrl,
+      state.integrations.firebasePath
+    );
+    if (nextEndpoint === lastWatchedEndpoint) return;
+    lastWatchedEndpoint = nextEndpoint;
+
+    if (nextEndpoint) {
+      reconnectAttempt = 0;
+      void pullFromFirebase(false);
+      connectRealtimeStream();
+    } else {
+      closeRealtimeStream();
+      usePlannerStore.getState().setSyncStatus('local', 'Salvo local');
+    }
+  });
+
+  const handleResume = () => {
+    if (!getFirebaseEndpoint()) return;
+    connectRealtimeStream();
+    void pullFromFirebase(false, { silent: true });
+  };
+
+  const handleVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      handleResume();
+    }
+  };
+
+  const hasBrowserWindow = typeof window !== 'undefined' && typeof document !== 'undefined';
+  if (hasBrowserWindow) {
+    window.addEventListener('online', handleResume);
+    window.addEventListener('focus', handleResume);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    fallbackPollTimer = setInterval(() => {
+      if (
+        document.visibilityState === 'visible' &&
+        Boolean(getFirebaseEndpoint()) &&
+        !isStreamOpen()
+      ) {
+        connectRealtimeStream();
+        void pullFromFirebase(false, { silent: true });
+      }
+    }, FALLBACK_POLL_MS);
   }
 
   return () => {
@@ -191,6 +377,17 @@ export function initFirebaseSync(): () => void {
       clearTimeout(syncTimer);
       syncTimer = null;
     }
+    if (fallbackPollTimer) {
+      clearInterval(fallbackPollTimer);
+      fallbackPollTimer = null;
+    }
+    if (hasBrowserWindow) {
+      window.removeEventListener('online', handleResume);
+      window.removeEventListener('focus', handleResume);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
+    unsubscribeStore();
+    closeRealtimeStream();
     registerCloudPushHandler(null);
   };
 }
