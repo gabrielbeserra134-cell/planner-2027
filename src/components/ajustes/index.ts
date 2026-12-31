@@ -1,0 +1,1 @@
+export { AjustesView } from './AjustesView';

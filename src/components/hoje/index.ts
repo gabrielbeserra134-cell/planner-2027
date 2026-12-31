@@ -1,0 +1,1 @@
+export { HojeView } from './HojeView';

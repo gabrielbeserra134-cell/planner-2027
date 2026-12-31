@@ -1,0 +1,263 @@
+import type {
+  DailyLog,
+  GoalCategory,
+  GoalItem,
+  HabitConfig,
+  NoSugarStatus,
+  SupplementItem,
+} from '@/types/planner';
+import { MOODS, NO_SUGAR_MILESTONES, WEEKDAY_LETTER } from './constants';
+import { addDays, formatHoursHM, getStartOfWeek, parseDateKey, toDateKey } from './date';
+
+export function getDefaultDailyLog(): DailyLog {
+  return {
+    sono: 0,
+    sleepStart: 1410, // 23:30
+    sleepWake: 420,   // 07:00
+    agua: 0,
+    treino: false,
+    suplementos: {},
+    semAcucar: null,
+    leitura: 0,
+    humor: null,
+  };
+}
+
+export function getTakenSupplementsCount(
+  log: DailyLog | undefined,
+  supplements: readonly SupplementItem[] = []
+): number {
+  if (!supplements.length) return 0;
+  const map = log?.suplementos ?? {};
+  return supplements.filter((s) => Boolean(map[s.id])).length;
+}
+
+export function isHabitDone(
+  habit: HabitConfig,
+  log?: DailyLog,
+  supplements: readonly SupplementItem[] = []
+): boolean {
+  if (habit.type === 'supplements') {
+    if (!supplements.length) return false;
+    return getTakenSupplementsCount(log, supplements) >= supplements.length;
+  }
+  if (habit.type === 'nosugar') {
+    return log?.semAcucar === 'ok';
+  }
+  const val = log?.[habit.id];
+  if (habit.type === 'workout' || habit.type === 'toggle' || habit.type === 'mood') {
+    return Boolean(val);
+  }
+  return Number(val || 0) >= Number(habit.target || 1);
+}
+
+export function getHabitProgress(
+  habit: HabitConfig,
+  log?: DailyLog,
+  supplements: readonly SupplementItem[] = []
+): number {
+  if (habit.type === 'supplements') {
+    if (!supplements.length) return 0;
+    return Math.min(1, getTakenSupplementsCount(log, supplements) / supplements.length);
+  }
+  if (habit.type === 'nosugar') {
+    return log?.semAcucar === 'ok' ? 1 : 0;
+  }
+  const val = log?.[habit.id];
+  if (habit.type === 'workout' || habit.type === 'toggle' || habit.type === 'mood') {
+    return val ? 1 : 0;
+  }
+  return Math.min(1, Math.max(0, Number(val || 0)) / Math.max(0.01, Number(habit.target || 1)));
+}
+
+export function countWeeklyWorkouts(
+  dailyLogs: Record<string, DailyLog>,
+  refDate: Date
+): number {
+  const start = getStartOfWeek(refDate);
+  let count = 0;
+  for (let i = 0; i < 7; i++) {
+    const key = toDateKey(addDays(start, i));
+    if (dailyLogs[key]?.treino) count++;
+  }
+  return count;
+}
+
+export function formatHabitShortVal(
+  habit: HabitConfig,
+  log: DailyLog | undefined,
+  dailyLogs: Record<string, DailyLog>,
+  selectedDateKey: string,
+  supplements: readonly SupplementItem[] = []
+): string {
+  if (habit.type === 'supplements') {
+    const taken = getTakenSupplementsCount(log, supplements);
+    return `${taken}/${supplements.length}`;
+  }
+  if (habit.type === 'nosugar') {
+    if (log?.semAcucar === 'ok') return 'sem';
+    if (log?.semAcucar === 'broke') return 'comi';
+    return 'marcar';
+  }
+  const val = log?.[habit.id];
+  if (habit.type === 'sleep') {
+    const hrs = Number(val || 0);
+    return hrs > 0 ? formatHoursHM(hrs) : `0/${habit.target}h`;
+  }
+  if (habit.type === 'water') {
+    return `${Number(val || 0).toFixed(2).replace('.', ',')} ${habit.unit}`;
+  }
+  if (habit.type === 'workout') {
+    return `${countWeeklyWorkouts(dailyLogs, parseDateKey(selectedDateKey))} de ${habit.target}`;
+  }
+  if (habit.type === 'reading') {
+    return `${Number(val || 0)} ${habit.unit}`;
+  }
+  if (habit.type === 'mood') {
+    return MOODS.find((m) => m.id === val)?.label || 'marcar';
+  }
+  if (habit.type === 'toggle') {
+    return val ? 'feito' : 'pendente';
+  }
+  return `${Number(val || 0)} ${habit.unit || ''}`.trim();
+}
+
+export function getDayRatio(
+  habits: HabitConfig[],
+  dailyLogs: Record<string, DailyLog>,
+  dateKey: string,
+  supplements: readonly SupplementItem[] = []
+): number {
+  const active = habits.filter((h) => h.active);
+  if (!active.length) return 0;
+  const log = dailyLogs[dateKey];
+  const doneCount = active.filter((h) => isHabitDone(h, log, supplements)).length;
+  return doneCount / active.length;
+}
+
+export function getGoalProgress(goal: GoalItem): number {
+  if (goal.type === 'quantity') {
+    return Math.min(
+      100,
+      Math.round((Number(goal.current || 0) / Math.max(1, Number(goal.target || 1))) * 100)
+    );
+  }
+  if (!goal.steps.length) return 0;
+  return Math.round((goal.steps.filter((s) => s.done).length / goal.steps.length) * 100);
+}
+
+export function getCategoryProgress(goals: GoalItem[], category: GoalCategory): number {
+  const list = goals.filter((g) => g.category === category);
+  if (!list.length) return 0;
+  return Math.round(list.reduce((sum, g) => sum + getGoalProgress(g), 0) / list.length);
+}
+
+export interface NoSugarDaySummary {
+  dateKey: string;
+  day: number;
+  status: NoSugarStatus;
+}
+
+export interface NoSugarStats {
+  todayStatus: NoSugarStatus;
+  currentStreak: number;
+  bestRecord: number;
+  nextMilestone: number | null;
+  last14Days: NoSugarDaySummary[];
+}
+
+export function computeDerivedBestNoSugarStreak(dailyLogs: Record<string, DailyLog>): number {
+  const okKeys = Object.keys(dailyLogs)
+    .filter((k) => dailyLogs[k]?.semAcucar === 'ok')
+    .sort();
+  if (!okKeys.length) return 0;
+
+  let best = 0;
+  let run = 0;
+  let prevKey: string | null = null;
+
+  for (const key of okKeys) {
+    if (prevKey && toDateKey(addDays(parseDateKey(prevKey), 1)) === key) {
+      run += 1;
+    } else {
+      run = 1;
+    }
+    if (run > best) best = run;
+    prevKey = key;
+  }
+  return best;
+}
+
+/**
+ * Calcula sequência atual, recorde histórico, próximo marco e últimos 14 dias do desafio Sem açúcar.
+ * Regra: se `refDateKey` ainda não foi marcado (`null`), preserva a sequência até ontem;
+ * qualquer dia passado em branco ou marcado como `'broke'` interrompe a sequência atual.
+ */
+export function getNoSugarStats(
+  dailyLogs: Record<string, DailyLog>,
+  refDateKey: string,
+  storedBestRecord: number
+): NoSugarStats {
+  const refDate = parseDateKey(refDateKey);
+  const todayStatus: NoSugarStatus = dailyLogs[refDateKey]?.semAcucar ?? null;
+
+  let currentStreak = 0;
+  if (todayStatus !== 'broke') {
+    let cursor = todayStatus === 'ok' ? refDate : addDays(refDate, -1);
+    while (dailyLogs[toDateKey(cursor)]?.semAcucar === 'ok') {
+      currentStreak += 1;
+      cursor = addDays(cursor, -1);
+    }
+  }
+
+  const derivedBest = computeDerivedBestNoSugarStreak(dailyLogs);
+  const bestRecord = Math.max(storedBestRecord || 0, derivedBest, currentStreak);
+  const nextMilestone = NO_SUGAR_MILESTONES.find((m) => m > currentStreak) ?? null;
+
+  const last14Days: NoSugarDaySummary[] = Array.from({ length: 14 }, (_, idx) => {
+    const d = addDays(refDate, idx - 13);
+    const dk = toDateKey(d);
+    return {
+      dateKey: dk,
+      day: d.getDate(),
+      status: dailyLogs[dk]?.semAcucar ?? null,
+    };
+  });
+
+  return {
+    todayStatus,
+    currentStreak,
+    bestRecord,
+    nextMilestone,
+    last14Days,
+  };
+}
+
+export interface ReadingRhythmDot {
+  dateKey: string;
+  letter: string;
+  pages: number;
+  metTarget: boolean;
+  isSelected: boolean;
+}
+
+export function getLast7ReadingDays(
+  dailyLogs: Record<string, DailyLog>,
+  refDateKey: string,
+  targetPages: number
+): ReadingRhythmDot[] {
+  const refDate = parseDateKey(refDateKey);
+  return Array.from({ length: 7 }, (_, idx) => {
+    const d = addDays(refDate, idx - 6);
+    const dk = toDateKey(d);
+    const pages = Number(dailyLogs[dk]?.leitura || 0);
+    const weekdayIdx = d.getDay() === 0 ? 6 : d.getDay() - 1; // 0=Seg .. 6=Dom
+    return {
+      dateKey: dk,
+      letter: WEEKDAY_LETTER[weekdayIdx],
+      pages,
+      metTarget: pages >= Math.max(1, targetPages),
+      isSelected: dk === refDateKey,
+    };
+  });
+}

@@ -1,0 +1,1 @@
+export { RevisaoView } from './RevisaoView';
