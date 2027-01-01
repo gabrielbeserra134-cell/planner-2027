@@ -3,6 +3,7 @@ import { GlassPanel } from '@/components/ui';
 import type { DailyLog } from '@/types/planner';
 import { NO_SUGAR_MILESTONES } from '@/utils/constants';
 import { getNoSugarStats } from '@/utils/selectors';
+import { triggerFeedback } from '@/utils/feedback';
 import { CareCardHeader } from './CareCardHeader';
 
 export interface NoSugarCardProps {
@@ -154,7 +155,10 @@ export function NoSugarCard({
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
-          onClick={() => onToggleOk(dateKey)}
+          onClick={() => {
+            triggerFeedback(todayStatus === 'ok' ? 'uncheck' : 'check');
+            onToggleOk(dateKey);
+          }}
           aria-pressed={todayStatus === 'ok'}
           className={`py-2.5 px-3 rounded-xl text-xs font-semibold transition cursor-pointer ${
             todayStatus === 'ok'
@@ -178,7 +182,10 @@ export function NoSugarCard({
 
         <button
           type="button"
-          onClick={() => onMarkBroke(dateKey)}
+          onClick={() => {
+            triggerFeedback('toggle-off');
+            onMarkBroke(dateKey);
+          }}
           aria-pressed={todayStatus === 'broke'}
           className="py-2.5 px-3 rounded-xl text-xs font-semibold glass-sub hover:brightness-110 transition cursor-pointer"
           style={

@@ -75,7 +75,7 @@ export function MesView() {
         </GlassPanel>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+      <div className="stagger-children grid grid-cols-1 xl:grid-cols-12 gap-5">
         <div className="xl:col-span-6 min-w-0">
           <MonthHeatmapCalendar
             year={year}

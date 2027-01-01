@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { AjustesView } from '@/components/ajustes';
 import { CustomScreenView } from '@/components/custom';
 import { GeminiModal } from '@/components/gemini';
@@ -13,11 +13,38 @@ import { initFirebaseSync } from '@/services/firebaseSync';
 import { usePlannerStore } from '@/store/usePlannerStore';
 
 const BUILTIN_TABS = new Set(['hoje', 'metas', 'semana', 'mes', 'revisao', 'ajustes']);
+const BUILTIN_TAB_ORDER = ['hoje', 'metas', 'semana', 'mes', 'revisao', 'ajustes'];
 
 export function App() {
   useThemeSync();
   const activeTab = usePlannerStore((s) => s.activeTab);
   const customScreens = usePlannerStore((s) => s.customScreens);
+
+  const tabOrder = useMemo(
+    () => [...BUILTIN_TAB_ORDER, ...customScreens.map((s) => s.id)],
+    [customScreens]
+  );
+
+  const prevTabIndexRef = useRef<number>(Math.max(0, tabOrder.indexOf(activeTab)));
+  const currentTabIndex = Math.max(0, tabOrder.indexOf(activeTab));
+  const isInitialMountRef = useRef(true);
+
+  let transitionClass = 'page-fade-in';
+  if (!isInitialMountRef.current) {
+    if (currentTabIndex > prevTabIndexRef.current) {
+      transitionClass = 'page-enter-right';
+    } else if (currentTabIndex < prevTabIndexRef.current) {
+      transitionClass = 'page-enter-left';
+    }
+  }
+
+  useEffect(() => {
+    isInitialMountRef.current = false;
+    prevTabIndexRef.current = currentTabIndex;
+    if (typeof window !== 'undefined' && window.scrollY > 24) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [activeTab, currentTabIndex]);
 
   useEffect(() => {
     const cleanup = initFirebaseSync();
@@ -34,14 +61,16 @@ export function App() {
         <main className="flex-1 min-w-0 flex flex-col gap-3.5 sm:gap-5 pb-[92px] lg:pb-0">
           <MobileHeader />
 
-          {activeTab === 'hoje' && <HojeView />}
-          {activeTab === 'metas' && <MetasView />}
-          {activeTab === 'semana' && <SemanaView />}
-          {activeTab === 'mes' && <MesView />}
-          {activeTab === 'revisao' && <RevisaoView />}
-          {activeTab === 'ajustes' && <AjustesView />}
-          {isCustomScreen && <CustomScreenView screenId={activeTab} />}
-          {!BUILTIN_TABS.has(activeTab) && !isCustomScreen && <HojeView />}
+          <div key={activeTab} className={`flex-1 min-w-0 ${transitionClass}`}>
+            {activeTab === 'hoje' && <HojeView />}
+            {activeTab === 'metas' && <MetasView />}
+            {activeTab === 'semana' && <SemanaView />}
+            {activeTab === 'mes' && <MesView />}
+            {activeTab === 'revisao' && <RevisaoView />}
+            {activeTab === 'ajustes' && <AjustesView />}
+            {isCustomScreen && <CustomScreenView screenId={activeTab} />}
+            {!BUILTIN_TABS.has(activeTab) && !isCustomScreen && <HojeView />}
+          </div>
         </main>
       </div>
 

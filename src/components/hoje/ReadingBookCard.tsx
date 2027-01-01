@@ -3,6 +3,7 @@ import { BookOpen } from 'lucide-react';
 import { GlassPanel } from '@/components/ui';
 import type { DailyLog, HabitConfig } from '@/types/planner';
 import { getLast7ReadingDays } from '@/utils/selectors';
+import { triggerFeedback } from '@/utils/feedback';
 import { CareCardHeader } from './CareCardHeader';
 
 export interface ReadingBookCardProps {
@@ -26,6 +27,17 @@ export function ReadingBookCard({
   const left = Math.max(0, targetPages - pages);
   const ratio = Math.min(1, pages / targetPages);
   const rhythmDots = getLast7ReadingDays(dailyLogs, dateKey, targetPages);
+
+  const handleDelta = (delta: number) => {
+    if (delta < 0) {
+      triggerFeedback('uncheck');
+    } else if (pages < targetPages && pages + delta >= targetPages) {
+      triggerFeedback('celebrate');
+    } else {
+      triggerFeedback('check');
+    }
+    onAddReading(dateKey, delta);
+  };
 
   return (
     <GlassPanel
@@ -158,31 +170,31 @@ export function ReadingBookCard({
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={() => onAddReading(dateKey, 1)}
-          className="glass-sub px-3 py-2 text-xs font-semibold hover:brightness-110 cursor-pointer"
+          onClick={() => handleDelta(1)}
+          className="glass-sub px-3 py-2 text-xs font-semibold hover:brightness-110 cursor-pointer active:scale-[0.96]"
         >
           +1
         </button>
         <button
           type="button"
-          onClick={() => onAddReading(dateKey, 5)}
-          className="px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer transition hover:brightness-105 active:scale-[0.97]"
+          onClick={() => handleDelta(5)}
+          className="px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer transition hover:brightness-105 active:scale-[0.96]"
           style={{ background: 'var(--accent-reading)', color: 'var(--accent-ink)' }}
         >
           +5
         </button>
         <button
           type="button"
-          onClick={() => onAddReading(dateKey, 10)}
-          className="glass-sub px-3 py-2 text-xs font-semibold hover:brightness-110 cursor-pointer"
+          onClick={() => handleDelta(10)}
+          className="glass-sub px-3 py-2 text-xs font-semibold hover:brightness-110 cursor-pointer active:scale-[0.96]"
         >
           +10
         </button>
         <button
           type="button"
-          onClick={() => onAddReading(dateKey, -1)}
+          onClick={() => handleDelta(-1)}
           disabled={pages <= 0}
-          className="glass-sub px-3 py-2 text-xs hover:brightness-110 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+          className="glass-sub px-3 py-2 text-xs hover:brightness-110 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed active:scale-[0.96]"
         >
           −1
         </button>

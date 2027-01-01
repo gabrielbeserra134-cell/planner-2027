@@ -113,7 +113,7 @@ export function RevisaoView() {
   }, [year, month, dailyLogs, tasks]);
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="stagger-children flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Revisão do mês</h1>

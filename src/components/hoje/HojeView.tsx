@@ -7,7 +7,7 @@ import { HeroCard } from './HeroCard';
 
 export function HojeView() {
   return (
-    <div className="flex flex-col gap-3.5 sm:gap-5 min-w-0">
+    <div className="stagger-children flex flex-col gap-3.5 sm:gap-5 min-w-0">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-5 items-stretch">
         <div className="lg:col-span-7 min-w-0 flex flex-col">
           <HeroCard />

@@ -4,7 +4,7 @@ import { CheckCircle, GlassPanel } from '@/components/ui';
 import { usePlannerStore } from '@/store/usePlannerStore';
 import { MONTH_SHORT, QUOTES } from '@/utils/constants';
 import { addDays, parseDateKey, toDateKey } from '@/utils/date';
-import { triggerHaptic } from '@/utils/haptics';
+import { triggerFeedback } from '@/utils/feedback';
 
 export function AgendaQuoteRow() {
   const [quickInput, setQuickInput] = useState('');
@@ -46,7 +46,6 @@ export function AgendaQuoteRow() {
 
   const handleToggleTask = (taskId: string) => {
     toggleTask(taskId);
-    triggerHaptic('tap');
   };
 
   const handleQuickAdd = (e: FormEvent<HTMLFormElement>) => {
@@ -143,8 +142,8 @@ export function AgendaQuoteRow() {
                     <button
                       type="button"
                       onClick={() => {
+                        triggerFeedback(task.priority ? 'toggle-off' : 'toggle-on');
                         toggleTaskPriority(task.id);
-                        triggerHaptic('tap');
                       }}
                       aria-label={
                         task.priority
@@ -170,7 +169,10 @@ export function AgendaQuoteRow() {
                       <>
                         <button
                           type="button"
-                          onClick={() => openFocusMode(task.id)}
+                          onClick={() => {
+                            triggerFeedback('nav');
+                            openFocusMode(task.id);
+                          }}
                           aria-label={`Focar em "${task.text}"`}
                           title="Focar nesta tarefa"
                           className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-lg transition hover:bg-[var(--glass-bg-hover)] cursor-pointer shrink-0"
@@ -184,7 +186,10 @@ export function AgendaQuoteRow() {
 
                         <button
                           type="button"
-                          onClick={() => moveTaskToDate(task.id, tomorrowKey)}
+                          onClick={() => {
+                            triggerFeedback('nav');
+                            moveTaskToDate(task.id, tomorrowKey);
+                          }}
                           aria-label={`Mover "${task.text}" para amanhã`}
                           title="Mover para amanhã"
                           className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-lg transition hover:bg-[var(--glass-bg-hover)] cursor-pointer shrink-0"
@@ -293,7 +298,10 @@ export function AgendaQuoteRow() {
         </div>
         <button
           type="button"
-          onClick={nextQuote}
+          onClick={() => {
+            triggerFeedback('nav');
+            nextQuote();
+          }}
           className="px-3 py-1.5 rounded-xl text-xs font-semibold glass-sub flex items-center gap-1.5 hover:brightness-110 transition cursor-pointer shrink-0"
         >
           <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />

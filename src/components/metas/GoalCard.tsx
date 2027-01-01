@@ -4,6 +4,7 @@ import { CheckCircle, GlassPanel, HabitIcon } from '@/components/ui';
 import type { GoalItem, GoalStep } from '@/types/planner';
 import { CATEGORY_COLORS, CATEGORY_ICONS, MONTH_SHORT } from '@/utils/constants';
 import { parseDateKey, toDateKey } from '@/utils/date';
+import { triggerFeedback } from '@/utils/feedback';
 import { getGoalProgress } from '@/utils/selectors';
 
 export interface GoalCardProps {
@@ -132,7 +133,10 @@ function StepsStaircase({
 
             <button
               type="button"
-              onClick={() => onToggleStep(step.id)}
+              onClick={() => {
+                triggerFeedback(step.done ? 'uncheck' : 'check');
+                onToggleStep(step.id);
+              }}
               title={`${step.done ? 'Concluído' : 'Pendente'}: ${step.text}`}
               aria-label={`Alternar passo ${idx + 1}: ${step.text}`}
               className="w-full rounded-t-lg rounded-b-xs transition-all duration-300 cursor-pointer border-0 hover:brightness-110 active:scale-[0.98]"
@@ -316,6 +320,9 @@ export function GoalCard({
                     type="button"
                     onClick={() => {
                       const delta = index + 1 === current ? -1 : index + 1 - current;
+                      if (delta < 0) triggerFeedback('uncheck');
+                      else if (current < target && current + delta >= target) triggerFeedback('celebrate');
+                      else triggerFeedback('check');
                       onAdjustQuantity(goal.id, delta);
                     }}
                     aria-label={`${isRead ? 'Livro lido' : 'Marcar livro'} ${index + 1} de ${target}`}
@@ -341,6 +348,9 @@ export function GoalCard({
                     type="button"
                     onClick={() => {
                       const delta = index + 1 === current ? -1 : index + 1 - current;
+                      if (delta < 0) triggerFeedback('uncheck');
+                      else if (current < target && current + delta >= target) triggerFeedback('celebrate');
+                      else triggerFeedback('check');
                       onAdjustQuantity(goal.id, delta);
                     }}
                     aria-label={`${filled ? 'Concluído' : 'Marcar'} ${index + 1} de ${target}`}
@@ -361,7 +371,10 @@ export function GoalCard({
         <div className="flex flex-wrap gap-2 pt-1">
           <button
             type="button"
-            onClick={() => onAdjustQuantity(goal.id, 1)}
+            onClick={() => {
+              triggerFeedback(current + 1 >= target ? 'celebrate' : 'check');
+              onAdjustQuantity(goal.id, 1);
+            }}
             disabled={current >= target}
             className="btn-accent px-3.5 py-1.5 text-xs"
             style={
@@ -374,7 +387,10 @@ export function GoalCard({
           </button>
           <button
             type="button"
-            onClick={() => onAdjustQuantity(goal.id, -1)}
+            onClick={() => {
+              triggerFeedback('uncheck');
+              onAdjustQuantity(goal.id, -1);
+            }}
             disabled={current <= 0}
             className="glass-sub px-3 py-1.5 text-xs font-medium cursor-pointer hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed"
           >

@@ -1,6 +1,8 @@
 import { Mic } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { usePlannerStore } from '@/store/usePlannerStore';
+import { triggerFeedback } from '@/utils/feedback';
+import { triggerHaptic } from '@/utils/haptics';
 
 const MIC_POS_STORAGE_KEY = 'planner2027_mic_pos_v1';
 const BUTTON_SIZE = 52;
@@ -77,6 +79,8 @@ function savePositionRatio(pos: MicPosition): void {
 
 export function FloatingMicButton() {
   const isGeminiModalOpen = usePlannerStore((s) => s.isGeminiModalOpen);
+  const isFocusModalOpen = usePlannerStore((s) => s.isFocusModalOpen);
+  const isCloseDayOpen = usePlannerStore((s) => s.isCloseDayOpen);
   const openGeminiModal = usePlannerStore((s) => s.openGeminiModal);
 
   const [pos, setPos] = useState<MicPosition>(() => loadInitialPosition());
@@ -93,7 +97,7 @@ export function FloatingMicButton() {
 
   useEffect(() => {
     const handleResize = () => {
-      setPos((current) => clampPosition(current.x, current.y));
+      setPos(loadInitialPosition());
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
@@ -123,6 +127,7 @@ export function FloatingMicButton() {
     if (!drag.moved && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
       drag.moved = true;
       setIsDragging(true);
+      triggerHaptic('tap');
     }
 
     if (drag.moved) {
@@ -149,13 +154,14 @@ export function FloatingMicButton() {
         setPos(finalPos);
         savePositionRatio(finalPos);
       } else if (!cancelled) {
+        triggerFeedback('nav');
         openGeminiModal({ autoStartVoice: true });
       }
     },
     [openGeminiModal]
   );
 
-  if (isGeminiModalOpen) {
+  if (isGeminiModalOpen || isFocusModalOpen || isCloseDayOpen) {
     return null;
   }
 

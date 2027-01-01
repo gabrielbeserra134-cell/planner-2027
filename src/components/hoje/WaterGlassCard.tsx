@@ -3,7 +3,7 @@ import { Droplets } from 'lucide-react';
 import { GlassPanel } from '@/components/ui';
 import type { DailyLog, HabitConfig } from '@/types/planner';
 import { toDateKey } from '@/utils/date';
-import { triggerHaptic } from '@/utils/haptics';
+import { triggerFeedback } from '@/utils/feedback';
 import { getEffectiveHabitTarget, getWaterPaceProgress } from '@/utils/selectors';
 import { CareCardHeader } from './CareCardHeader';
 
@@ -57,7 +57,7 @@ export function WaterGlassCard({
 
   const handleAddWater = (delta: number) => {
     const next = waterL + delta;
-    triggerHaptic(waterL < waterTarget && next + 1e-6 >= waterTarget ? 'success' : 'tap');
+    triggerFeedback(waterL < waterTarget && next + 1e-6 >= waterTarget ? 'celebrate' : 'water');
     onAddWater(dateKey, delta);
   };
 
@@ -218,12 +218,13 @@ export function WaterGlassCard({
         </button>
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
+            triggerFeedback('celebrate');
             onSetWaterLiters(dateKey, waterTarget, {
               withUndo: true,
               label: 'Meta de água preenchida!',
-            })
-          }
+            });
+          }}
           disabled={waterL >= waterTarget}
           className="glass-sub px-3 py-2 text-xs font-semibold hover:brightness-110 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
         >

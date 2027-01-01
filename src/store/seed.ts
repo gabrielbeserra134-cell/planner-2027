@@ -49,6 +49,8 @@ export function createSeedState(now: Date = new Date()): PlannerData {
       autoDark: true,
       palette: 'vinho',
       soundEnabled: true,
+      sleepStepMins: 10,
+      animationsEnabled: true,
       lastSync: null,
     },
     habits: [

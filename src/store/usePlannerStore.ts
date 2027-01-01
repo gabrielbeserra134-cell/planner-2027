@@ -166,6 +166,11 @@ function sanitizeCloudSettings(
       typeof rawSettings?.soundEnabled === 'boolean'
         ? rawSettings.soundEnabled
         : fallback.soundEnabled ?? true,
+    sleepStepMins: rawSettings?.sleepStepMins === 15 ? 15 : 10,
+    animationsEnabled:
+      typeof rawSettings?.animationsEnabled === 'boolean'
+        ? rawSettings.animationsEnabled
+        : fallback.animationsEnabled ?? true,
     lastSync: typeof rawSettings?.lastSync === 'string' ? rawSettings.lastSync : null,
   };
 }
@@ -582,6 +587,8 @@ function extractDomainData(state: PlannerStoreState, updatedAt: number): Planner
       autoDark: state.settings.autoDark,
       palette: state.settings.palette,
       soundEnabled: state.settings.soundEnabled ?? true,
+      sleepStepMins: state.settings.sleepStepMins === 15 ? 15 : 10,
+      animationsEnabled: state.settings.animationsEnabled !== false,
       lastSync: state.settings.lastSync,
     },
     habits: state.habits,

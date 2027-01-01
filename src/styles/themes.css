@@ -401,8 +401,20 @@ body {
   box-shadow: var(--card-shadow), inset 0 1px 0 var(--glass-highlight);
   backdrop-filter: blur(24px) saturate(165%);
   -webkit-backdrop-filter: blur(24px) saturate(165%);
-  border-radius: 24px;
-  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  border-radius: 22px;
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+@media (min-width: 640px) {
+  .glass-panel {
+    border-radius: 24px;
+  }
+}
+
+@media (hover: hover) {
+  .glass-panel:hover {
+    border-color: color-mix(in srgb, var(--accent) 22%, var(--glass-border));
+  }
 }
 
 [data-tone="claro"] .glass-panel {
@@ -453,6 +465,9 @@ body {
   font-weight: 600;
   border-radius: 12px;
   cursor: pointer;
+  box-shadow:
+    0 6px 18px -4px color-mix(in srgb, var(--accent) 44%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
   transition: filter 0.15s ease, transform 0.15s ease, box-shadow 0.18s ease;
 }
 
@@ -514,6 +529,7 @@ body {
 
 .pill-input:focus {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .habit-ring-btn {
@@ -551,7 +567,7 @@ body {
   justify-content: center;
   flex-shrink: 0;
   cursor: pointer;
-  transition: all 0.18s ease;
+  transition: transform 0.15s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
   background: color-mix(in srgb, var(--text-main) 4%, transparent);
 }
 
@@ -559,10 +575,16 @@ body {
   border-color: var(--accent);
 }
 
+.check-circle:active {
+  transform: scale(0.86);
+}
+
 .check-circle.done {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
+  box-shadow: 0 2px 8px -1px color-mix(in srgb, var(--accent) 45%, transparent);
+  animation: checkPop 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .toggle-switch {
@@ -595,7 +617,7 @@ body {
   height: 18px;
   border-radius: 50%;
   background: #ffffff;
-  transition: transform 0.2s ease;
+  transition: transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.22);
 }
 
@@ -652,21 +674,246 @@ body {
   }
 }
 
+/* Input de horário limpo e centralizado dentro dos controles − / + do Sono */
+.sleep-time-input::-webkit-calendar-picker-indicator,
+.sleep-time-input::-webkit-inner-spin-button {
+  display: none;
+  -webkit-appearance: none;
+}
+
+/* Micro-animações fluidas de transição entre telas, cards em cascata, modais, checks e gavetas */
+@keyframes pageEnterRight {
+  from {
+    opacity: 0;
+    transform: translate3d(42px, 0, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pageEnterLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-42px, 0, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pageFadeIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes cardCascadeIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes modalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalBackdropOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes modalCardIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes modalCardOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.95);
+  }
+}
+
+@keyframes drawerSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes drawerSlideDown {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale(0.96);
+  }
+}
+
+@keyframes toastPopIn {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 18px, 0) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+@keyframes toastPopOut {
+  from {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-50%, 14px, 0) scale(0.94);
+  }
+}
+
+@keyframes navIconPop {
+  0% {
+    transform: scale(0.92);
+  }
+  45% {
+    transform: scale(1.24) translateY(-2px);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes checkPop {
+  0% {
+    transform: scale(0.82);
+  }
+  55% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.page-enter-right {
+  animation: pageEnterRight 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.page-enter-left {
+  animation: pageEnterLeft 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.page-fade-in {
+  animation: pageFadeIn 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.stagger-children > * {
+  animation: cardCascadeIn 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.stagger-children > *:nth-child(1) { animation-delay: 0ms; }
+.stagger-children > *:nth-child(2) { animation-delay: 45ms; }
+.stagger-children > *:nth-child(3) { animation-delay: 90ms; }
+.stagger-children > *:nth-child(4) { animation-delay: 135ms; }
+.stagger-children > *:nth-child(5) { animation-delay: 180ms; }
+.stagger-children > *:nth-child(6) { animation-delay: 225ms; }
+.stagger-children > *:nth-child(7) { animation-delay: 270ms; }
+.stagger-children > *:nth-child(8) { animation-delay: 315ms; }
+
+.drawer-slide-up {
+  animation: drawerSlideUp 260ms cubic-bezier(0.22, 1.18, 0.36, 1) both;
+}
+
+.drawer-slide-down {
+  animation: drawerSlideDown 190ms ease-in both;
+}
+
+.toast-pop-in {
+  transform: translate3d(-50%, 0, 0);
+  animation: toastPopIn 260ms cubic-bezier(0.22, 1.24, 0.36, 1) both;
+}
+
+.toast-pop-out {
+  transform: translate3d(-50%, 0, 0);
+  animation: toastPopOut 180ms ease-in both;
+}
+
+.nav-icon-pop {
+  animation: navIconPop 340ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.check-pop {
+  animation: checkPop 280ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
 .hero-celebrate {
   animation: heroCelebrate 3.6s ease-in-out infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .water-wave-anim,
-  .breathe-orb,
-  .hero-celebrate {
-    animation: none;
-  }
-  *,
-  *::before,
-  *::after {
-    transition-duration: 0.01ms !important;
-  }
+/* Desativa animações apenas quando o usuário desliga "Animações fluidas" em Do seu jeito */
+[data-motion="off"] .water-wave-anim,
+[data-motion="off"] .breathe-orb,
+[data-motion="off"] .hero-celebrate,
+[data-motion="off"] .page-enter-right,
+[data-motion="off"] .page-enter-left,
+[data-motion="off"] .page-fade-in,
+[data-motion="off"] .stagger-children > *,
+[data-motion="off"] .drawer-slide-up,
+[data-motion="off"] .drawer-slide-down,
+[data-motion="off"] .toast-pop-in,
+[data-motion="off"] .toast-pop-out,
+[data-motion="off"] .nav-icon-pop,
+[data-motion="off"] .check-pop,
+[data-motion="off"] .check-circle.done,
+[data-motion="off"] .modal-backdrop,
+[data-motion="off"] .modal-card,
+[data-motion="off"] .modal-backdrop-out,
+[data-motion="off"] .modal-card-out {
+  animation: none !important;
+}
+
+[data-motion="off"] *,
+[data-motion="off"] *::before,
+[data-motion="off"] *::after {
+  transition-duration: 0.01ms !important;
 }
 
 /* Modal */
@@ -681,6 +928,11 @@ body {
   justify-content: center;
   z-index: 60;
   padding: 16px;
+  animation: modalBackdropIn 180ms ease-out both;
+}
+
+.modal-backdrop-out {
+  animation: modalBackdropOut 190ms ease-in both;
 }
 
 .modal-card {
@@ -691,8 +943,14 @@ body {
   width: 100%;
   max-width: 500px;
   max-height: 90vh;
+  max-height: 90dvh;
   overflow-y: auto;
   color: var(--text-main);
+  animation: modalCardIn 280ms cubic-bezier(0.22, 1.18, 0.36, 1) both;
+}
+
+.modal-card-out {
+  animation: modalCardOut 190ms ease-in both;
 }
 
 /* Scrollbar sutil */

@@ -1,22 +1,23 @@
-export type HapticPattern = 'tap' | 'success' | 'celebrate';
+export type HapticPattern = 'nav' | 'tap' | 'check' | 'success' | 'celebrate';
 
 const PATTERNS: Record<HapticPattern, number | number[]> = {
-  tap: 8,
-  success: [10, 30, 14],
-  celebrate: [12, 40, 16, 40, 22],
+  nav: 6,
+  tap: 10,
+  check: [14, 24, 10],
+  success: [14, 32, 18],
+  celebrate: [16, 40, 20, 40, 28],
 };
 
 /**
  * Feedback tátil sutil (principalmente Android/PWA).
- * Respeita prefers-reduced-motion e falha silenciosamente em navegadores sem suporte.
+ * Respeita o toggle "Animações fluidas" (data-motion="off") e falha silenciosamente sem suporte.
  */
 export function triggerHaptic(pattern: HapticPattern = 'tap'): void {
   try {
     if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
     if (
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      typeof document !== 'undefined' &&
+      document.documentElement.getAttribute('data-motion') === 'off'
     ) {
       return;
     }

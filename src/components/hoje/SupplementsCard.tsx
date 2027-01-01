@@ -2,7 +2,7 @@ import { Check, Pill } from 'lucide-react';
 import { GlassPanel } from '@/components/ui';
 import type { DailyLog, SupplementItem, SupplementShift } from '@/types/planner';
 import { SUPPLEMENT_SHIFTS } from '@/utils/constants';
-import { triggerHaptic } from '@/utils/haptics';
+import { triggerFeedback } from '@/utils/feedback';
 import {
   formatSupplementDaysLabel,
   getSupplementsForDate,
@@ -84,7 +84,7 @@ export function SupplementsCard({
         key={item.id}
         type="button"
         onClick={() => {
-          triggerHaptic('tap');
+          triggerFeedback(taken ? 'uncheck' : 'check');
           onToggleSupplement(dateKey, item.id);
         }}
         aria-pressed={taken}
@@ -181,7 +181,7 @@ export function SupplementsCard({
                       <button
                         type="button"
                         onClick={() => {
-                          triggerHaptic(allTaken ? 'tap' : 'success');
+                          triggerFeedback(allTaken ? 'uncheck' : 'success');
                           onMarkShift(dateKey, group.shift!, !allTaken);
                         }}
                         aria-pressed={allTaken}

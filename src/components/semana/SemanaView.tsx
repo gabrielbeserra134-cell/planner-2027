@@ -125,7 +125,7 @@ export function SemanaView() {
         </GlassPanel>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="stagger-children grid grid-cols-2 lg:grid-cols-4 gap-3">
         <GlassPanel className="p-4 min-w-0">
           <div className="text-2xl font-extrabold tabular-nums">
             {doneTasks} de {totalTasks}
@@ -161,7 +161,7 @@ export function SemanaView() {
         </GlassPanel>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+      <div className="stagger-children grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         {days.map((day, idx) => {
           const dateKey = dayKeys[idx];
           const isToday = dateKey === todayKey;

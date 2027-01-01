@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react';
 import type { ButtonHTMLAttributes } from 'react';
+import { triggerFeedback } from '@/utils/feedback';
 
 export interface CheckCircleProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
   checked: boolean;
@@ -14,6 +15,7 @@ export function CheckCircle({
   className = '',
   style,
   type = 'button',
+  onClick,
   ...rest
 }: CheckCircleProps) {
   const sizeClass = size === 'sm' ? '!w-4 !h-4 !rounded-md' : '';
@@ -35,6 +37,12 @@ export function CheckCircle({
       aria-checked={checked}
       className={`check-circle ${checked ? 'done' : ''} ${sizeClass} ${className}`.trim()}
       style={mergedStyle}
+      onClick={(e) => {
+        if (!rest.disabled) {
+          triggerFeedback(checked ? 'uncheck' : 'check');
+        }
+        onClick?.(e);
+      }}
       {...rest}
     >
       {checked ? <Check className={iconClass} aria-hidden="true" /> : null}

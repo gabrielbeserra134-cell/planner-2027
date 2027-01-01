@@ -22,10 +22,11 @@ export function CareCardHeader({
     <div className="flex items-center justify-between gap-2.5">
       <div className="flex items-center gap-3 min-w-0">
         <div
-          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
           style={{
             background: iconBg,
             color: 'var(--accent-ink)',
+            boxShadow: `0 6px 14px -4px color-mix(in srgb, ${iconBg} 55%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.32)`,
           }}
         >
           {icon}
@@ -42,13 +43,16 @@ export function CareCardHeader({
         {rightExtra}
         <span
           aria-hidden="true"
-          className="w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-all"
+          className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-all ${
+            done ? 'check-pop' : ''
+          }`}
           style={
             done
               ? {
                   background: 'var(--accent)',
                   color: 'var(--accent-ink)',
                   border: '1.8px solid transparent',
+                  boxShadow: '0 4px 12px -2px color-mix(in srgb, var(--accent) 55%, transparent)',
                 }
               : {
                   background: 'transparent',

@@ -506,4 +506,41 @@ describe('usePlannerStore', () => {
     expect(merged).toBe(true);
     expect(usePlannerStore.getState().settings.soundEnabled).toBe(true);
   });
+
+  it('defaults sleepStepMins to 10 and animationsEnabled to true, supports 15 min step and adjustSleep deltas', () => {
+    const store = usePlannerStore.getState();
+    expect(store.settings.sleepStepMins).toBe(10);
+    expect(store.settings.animationsEnabled).toBe(true);
+
+    const dateKey = '2027-04-01';
+    store.setSleepTimes(dateKey, 1380, 420); // 23:00 -> 07:00 (8h)
+    store.adjustSleep(dateKey, 'start', 10);
+    expect(usePlannerStore.getState().dailyLogs[dateKey]?.sleepStart).toBe(1390); // 23:10
+    store.adjustSleep(dateKey, 'wake', -10);
+    expect(usePlannerStore.getState().dailyLogs[dateKey]?.sleepWake).toBe(410); // 06:50
+
+    store.updateSettings({ sleepStepMins: 15, animationsEnabled: false });
+    expect(usePlannerStore.getState().settings.sleepStepMins).toBe(15);
+    expect(usePlannerStore.getState().settings.animationsEnabled).toBe(false);
+
+    store.adjustSleep(dateKey, 'start', 15);
+    expect(usePlannerStore.getState().dailyLogs[dateKey]?.sleepStart).toBe(1405); // 23:25
+
+    const legacyPayload = usePlannerStore.getState().getCloudPayload();
+    const withoutNew = {
+      ...legacyPayload,
+      updatedAt: Date.now() + 180_000,
+      settings: {
+        name: legacyPayload.settings.name,
+        style: legacyPayload.settings.style,
+        tone: legacyPayload.settings.tone,
+        autoDark: legacyPayload.settings.autoDark,
+        palette: legacyPayload.settings.palette,
+        lastSync: null,
+      },
+    };
+    expect(usePlannerStore.getState().mergeRemoteData(withoutNew)).toBe(true);
+    expect(usePlannerStore.getState().settings.sleepStepMins).toBe(10);
+    expect(usePlannerStore.getState().settings.animationsEnabled).toBe(true);
+  });
 });

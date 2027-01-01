@@ -4,7 +4,7 @@ import { usePlannerStore } from '@/store/usePlannerStore';
 import type { DailyLog, EnergyLevel, GoalItem, HabitConfig, MoodId } from '@/types/planner';
 import { MOODS, WEEKDAY_LETTER } from '@/utils/constants';
 import { addDays, getStartOfWeek, parseDateKey, toDateKey } from '@/utils/date';
-import { triggerHaptic } from '@/utils/haptics';
+import { triggerFeedback } from '@/utils/feedback';
 import { getDefaultDailyLog, isHabitDone } from '@/utils/selectors';
 import { CareCardHeader } from './CareCardHeader';
 import { NoSugarCard } from './NoSugarCard';
@@ -73,7 +73,10 @@ function MoodCard({ log, dateKey, dailyLogs, onSelectMood, onSelectEnergy }: Moo
               type="button"
               role="radio"
               aria-checked={selected}
-              onClick={() => onSelectMood(dateKey, selected ? null : mood.id)}
+              onClick={() => {
+                triggerFeedback(selected ? 'uncheck' : 'check');
+                onSelectMood(dateKey, selected ? null : mood.id);
+              }}
               className="flex flex-col items-center gap-1.5 py-1 transition cursor-pointer bg-transparent border-0 text-inherit active:scale-[0.96]"
             >
               <span
@@ -130,7 +133,7 @@ function MoodCard({ log, dateKey, dailyLogs, onSelectMood, onSelectEnergy }: Moo
                 role="radio"
                 aria-checked={active}
                 onClick={() => {
-                  triggerHaptic('tap');
+                  triggerFeedback(active ? 'uncheck' : 'check');
                   onSelectEnergy(dateKey, active ? null : id);
                 }}
                 className="px-2 py-1.5 rounded-full border text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition cursor-pointer hover:brightness-105 active:scale-[0.97]"
@@ -369,6 +372,8 @@ export function HabitCareCards() {
   const dailyLogs = usePlannerStore((s) => s.dailyLogs);
   const goals = usePlannerStore((s) => s.goals);
 
+  const sleepStepMins = usePlannerStore((s) => (s.settings.sleepStepMins === 15 ? 15 : 10));
+  const adjustSleep = usePlannerStore((s) => s.adjustSleep);
   const setSleepTimes = usePlannerStore((s) => s.setSleepTimes);
   const addWater = usePlannerStore((s) => s.addWater);
   const setWaterLiters = usePlannerStore((s) => s.setWaterLiters);
@@ -405,34 +410,29 @@ export function HabitCareCards() {
   };
 
   const handleToggleWorkout = (dateKey: string) => {
-    triggerHaptic('tap');
     toggleWorkout(dateKey);
   };
 
   const handleAddReading = (dateKey: string, deltaPages: number) => {
-    triggerHaptic('tap');
     addReading(dateKey, deltaPages);
   };
 
   const handleSetMood = (dateKey: string, mood: MoodId | null) => {
-    triggerHaptic('tap');
     setMood(dateKey, mood);
   };
 
   const handleToggleNoSugarOk = (dateKey: string) => {
-    triggerHaptic('tap');
     toggleNoSugarOk(dateKey);
   };
 
   const handleToggleCustomHabit = (dateKey: string, habitId: string) => {
-    triggerHaptic('tap');
     toggleCustomHabit(dateKey, habitId);
   };
 
   return (
     <section
       aria-label="Cuidados do dia"
-      className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-5"
+      className="stagger-children grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-5"
     >
       {sonoHabit ? (
         <SleepClockCard
@@ -440,6 +440,8 @@ export function HabitCareCards() {
           log={log}
           dateKey={selectedDateKey}
           dailyLogs={dailyLogs}
+          sleepStepMins={sleepStepMins}
+          onAdjustSleep={adjustSleep}
           onSetSleepTimes={setSleepTimes}
         />
       ) : null}

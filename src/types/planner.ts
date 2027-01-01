@@ -4,6 +4,7 @@ export type TabId = BuiltinTabId | (string & {});
 
 export type SurfaceStyle = 'vidro' | 'solido';
 export type ToneMode = 'claro' | 'escuro';
+export type SleepStepMins = 10 | 15;
 export type PaletteId =
   | 'vinho'
   | 'amanhecer'
@@ -179,6 +180,8 @@ export interface PlannerSettings {
   autoDark: boolean;
   palette: PaletteId;
   soundEnabled?: boolean;
+  sleepStepMins?: SleepStepMins;
+  animationsEnabled?: boolean;
   lastSync: string | null;
 }
 

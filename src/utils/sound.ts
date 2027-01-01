@@ -1,4 +1,13 @@
-export type SoftToneKind = 'check' | 'chime' | 'celebrate';
+export type SoftToneKind =
+  | 'nav'
+  | 'toggle-on'
+  | 'toggle-off'
+  | 'check'
+  | 'uncheck'
+  | 'water'
+  | 'chime'
+  | 'celebrate';
+
 export type FocusNoiseMode = 'off' | 'brown' | 'rain';
 
 let sharedCtx: AudioContext | null = null;
@@ -27,8 +36,31 @@ function getAudioContext(): AudioContext | null {
   }
 }
 
+function playSweep(
+  ctx: AudioContext,
+  startFreq: number,
+  endFreq: number,
+  duration: number,
+  peakGain: number,
+  delay = 0
+): void {
+  const start = ctx.currentTime + delay;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(startFreq, start);
+  osc.frequency.exponentialRampToValueAtTime(endFreq, start + duration);
+  gain.gain.setValueAtTime(0.0008, start);
+  gain.gain.linearRampToValueAtTime(peakGain, start + Math.min(0.012, duration * 0.25));
+  gain.gain.exponentialRampToValueAtTime(0.0006, start + duration);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(start);
+  osc.stop(start + duration + 0.02);
+}
+
 /**
- * Reproduz tons suaves via Web Audio API (100% offline, sem arquivos externos).
+ * Reproduz micro-sons suaves via Web Audio API (100% offline, sem arquivos externos).
  */
 export function playSoftTone(kind: SoftToneKind, enabled = true): void {
   if (!enabled) return;
@@ -38,19 +70,35 @@ export function playSoftTone(kind: SoftToneKind, enabled = true): void {
   try {
     const now = ctx.currentTime;
 
+    if (kind === 'nav') {
+      playSweep(ctx, 320, 290, 0.028, 0.024);
+      return;
+    }
+
+    if (kind === 'toggle-on') {
+      playSweep(ctx, 440, 560, 0.038, 0.032);
+      return;
+    }
+
+    if (kind === 'toggle-off') {
+      playSweep(ctx, 520, 400, 0.038, 0.028);
+      return;
+    }
+
+    if (kind === 'uncheck') {
+      playSweep(ctx, 430, 330, 0.048, 0.026);
+      return;
+    }
+
+    if (kind === 'water') {
+      playSweep(ctx, 420, 880, 0.08, 0.042);
+      return;
+    }
+
     if (kind === 'check') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(520, now);
-      osc.frequency.exponentialRampToValueAtTime(660, now + 0.065);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.05, now + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.09);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.1);
+      // Marimba curta e satisfatória em dois harmônicos
+      playSweep(ctx, 523.25, 783.99, 0.095, 0.055);
+      playSweep(ctx, 1046.5, 1046.5, 0.11, 0.022, 0.022);
       return;
     }
 
@@ -108,7 +156,6 @@ function createNoiseBuffer(ctx: AudioContext, mode: 'brown' | 'rain'): AudioBuff
       data[i] = Math.max(-1, Math.min(1, lastOut * 3.2));
     }
   } else {
-    // Pink-ish noise suave para textura de chuva leve
     let b0 = 0;
     let b1 = 0;
     let b2 = 0;
@@ -116,7 +163,7 @@ function createNoiseBuffer(ctx: AudioContext, mode: 'brown' | 'rain'): AudioBuff
       const white = Math.random() * 2 - 1;
       b0 = 0.997 * b0 + white * 0.029;
       b1 = 0.985 * b1 + white * 0.032;
-      b2 = 0.950 * b2 + white * 0.048;
+      b2 = 0.95 * b2 + white * 0.048;
       data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.16) * 0.8));
     }
   }

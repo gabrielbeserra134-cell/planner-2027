@@ -1,8 +1,9 @@
+import { useRef } from 'react';
 import { Moon } from 'lucide-react';
 import { GlassPanel } from '@/components/ui';
-import type { DailyLog, HabitConfig } from '@/types/planner';
+import type { DailyLog, HabitConfig, SleepStepMins } from '@/types/planner';
 import { formatHoursHM, minsToHHMM } from '@/utils/date';
-import { triggerHaptic } from '@/utils/haptics';
+import { triggerFeedback } from '@/utils/feedback';
 import { getEffectiveHabitTarget, getSleepWeeklyHealth } from '@/utils/selectors';
 import { CareCardHeader } from './CareCardHeader';
 
@@ -11,6 +12,8 @@ export interface SleepClockCardProps {
   log: DailyLog;
   dateKey: string;
   dailyLogs: Record<string, DailyLog>;
+  sleepStepMins: SleepStepMins;
+  onAdjustSleep: (dateKey: string, which: 'start' | 'wake', deltaMins: number) => void;
   onSetSleepTimes: (dateKey: string, sleepStart: number, sleepWake: number) => void;
 }
 
@@ -25,6 +28,11 @@ function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
 function minsToAngle(mins: number): number {
   const norm = ((mins % 1440) + 1440) % 1440;
   return (norm / 1440) * 360;
+}
+
+function unwrapAngle(prev: number, target: number): number {
+  const delta = ((target - prev + 540) % 360) - 180;
+  return prev + delta;
 }
 
 function parseTimeToMins(value: string): number | null {
@@ -42,6 +50,8 @@ export function SleepClockCard({
   log,
   dateKey,
   dailyLogs,
+  sleepStepMins,
+  onAdjustSleep,
   onSetSleepTimes,
 }: SleepClockCardProps) {
   const sleepHrs = Number(log.sono || 0);
@@ -51,41 +61,50 @@ export function SleepClockCard({
   const isDone = sleepHrs >= sleepTarget;
   const health = getSleepWeeklyHealth(dailyLogs, dateKey, Number(habit.target || 8));
 
-  const baseSubtitle =
+  const subtitleBase =
     sleepHrs === 0
       ? `Meta de ${sleepTargetLabel}h por noite`
       : sleepDiffMin > 0
         ? `Faltaram ${sleepDiffMin} ${sleepDiffMin === 1 ? 'minuto' : 'minutos'} para ${sleepTargetLabel} horas`
         : `Meta de ${sleepTargetLabel}h batida!`;
-  const subtitle = log.minimalMode ? `${baseSubtitle} (meta leve)` : baseSubtitle;
+  const subtitle = log.minimalMode ? `${subtitleBase} (meta leve)` : subtitleBase;
 
   const cx = 96;
   const cy = 96;
   const radius = 70;
+  const circumference = 2 * Math.PI * radius;
 
-  const startAngle = minsToAngle(log.sleepStart);
-  const endAngle = minsToAngle(log.sleepWake);
-  const sweepDeg = ((endAngle - startAngle) + 360) % 360 || 360;
+  const rawStartAngle = minsToAngle(log.sleepStart);
+  const rawEndAngle = minsToAngle(log.sleepWake);
 
-  const startPt = polarToCartesian(cx, cy, radius, startAngle);
-  const endPt = polarToCartesian(cx, cy, radius, endAngle);
-  const largeArcFlag = sweepDeg > 180 ? 1 : 0;
+  const startDegRef = useRef<number>(rawStartAngle);
+  const endDegRef = useRef<number>(rawEndAngle);
+  startDegRef.current = unwrapAngle(startDegRef.current, rawStartAngle);
+  endDegRef.current = unwrapAngle(endDegRef.current, rawEndAngle);
 
-  const arcPath =
-    sweepDeg >= 359.5
-      ? `M ${cx} ${cy - radius} A ${radius} ${radius} 0 1 1 ${cx - 0.1} ${cy - radius}`
-      : `M ${startPt.x.toFixed(2)} ${startPt.y.toFixed(2)} A ${radius} ${radius} 0 ${largeArcFlag} 1 ${endPt.x.toFixed(2)} ${endPt.y.toFixed(2)}`;
+  const unwrappedStartDeg = startDegRef.current;
+  const unwrappedEndDeg = endDegRef.current;
+
+  const sweepDeg = ((rawEndAngle - rawStartAngle) + 360) % 360 || 360;
+  const arcLen = Math.max(2, (sweepDeg / 360) * circumference);
+
+  const handleAdjust = (which: 'start' | 'wake', dir: -1 | 1) => {
+    triggerFeedback(dir > 0 ? 'toggle-on' : 'toggle-off');
+    onAdjustSleep(dateKey, which, dir * sleepStepMins);
+  };
 
   const handleTimeChange = (which: 'start' | 'wake', value: string) => {
     const mins = parseTimeToMins(value);
     if (mins === null) return;
-    triggerHaptic('tap');
+    triggerFeedback('nav');
     if (which === 'start') {
       onSetSleepTimes(dateKey, mins, log.sleepWake);
     } else {
       onSetSleepTimes(dateKey, log.sleepStart, mins);
     }
   };
+
+  const easeCurve = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
   return (
     <GlassPanel
@@ -101,7 +120,7 @@ export function SleepClockCard({
         done={isDone}
       />
 
-      {/* Relógio Circular 24h */}
+      {/* Relógio Circular 24h com arco e marcadores deslizantes */}
       <div className="flex justify-center py-0.5">
         <div className="relative w-[176px] h-[176px] sm:w-[186px] sm:h-[186px] flex items-center justify-center">
           <svg
@@ -162,30 +181,60 @@ export function SleepClockCard({
               );
             })}
 
-            {/* Arco preenchido Dormi às -> Acordei às */}
-            <path
-              d={arcPath}
+            {/* Arco preenchido Dormi às -> Acordei às (interpolação fluida via stroke-dasharray + rotate) */}
+            <circle
+              cx={cx}
+              cy={cy}
+              r={radius}
               stroke="var(--accent-sleep)"
               strokeWidth="22"
               strokeLinecap="round"
               fill="none"
-              className="transition-all duration-300"
-              style={{ opacity: sleepHrs > 0 ? 1 : 0.45 }}
+              strokeDasharray={`${arcLen} ${circumference}`}
+              style={{
+                opacity: sleepHrs > 0 ? 1 : 0.45,
+                transform: `rotate(${unwrappedStartDeg - 90}deg)`,
+                transformOrigin: `${cx}px ${cy}px`,
+                transition: `transform 380ms ${easeCurve}, stroke-dasharray 380ms ${easeCurve}, opacity 250ms ease`,
+              }}
             />
 
             {/* Marcador de Lua no início (Dormi às) */}
-            <g transform={`translate(${startPt.x}, ${startPt.y})`}>
-              <circle r="9" fill="#140c1c" />
-              <path
-                d="M-1.1 -4.1a4 4 0 1 0 5.1 5.1 3.1 3.1 0 0 1-5.1-5.1z"
-                fill="#f8fafc"
-              />
+            <g
+              style={{
+                transform: `rotate(${unwrappedStartDeg}deg)`,
+                transformOrigin: `${cx}px ${cy}px`,
+                transition: `transform 380ms ${easeCurve}`,
+              }}
+            >
+              <g transform={`translate(${cx}, ${cy - radius})`}>
+                <circle r="9" fill="#140c1c" />
+                <g
+                  style={{
+                    transform: `rotate(${-unwrappedStartDeg}deg)`,
+                    transition: `transform 380ms ${easeCurve}`,
+                  }}
+                >
+                  <path
+                    d="M-1.1 -4.1a4 4 0 1 0 5.1 5.1 3.1 3.1 0 0 1-5.1-5.1z"
+                    fill="#f8fafc"
+                  />
+                </g>
+              </g>
             </g>
 
             {/* Marcador de despertar no fim (Acordei às) */}
-            <g transform={`translate(${endPt.x}, ${endPt.y})`}>
-              <circle r="9" fill="var(--accent)" />
-              <circle r="3.2" fill="#140c1c" />
+            <g
+              style={{
+                transform: `rotate(${unwrappedEndDeg}deg)`,
+                transformOrigin: `${cx}px ${cy}px`,
+                transition: `transform 380ms ${easeCurve}`,
+              }}
+            >
+              <g transform={`translate(${cx}, ${cy - radius})`}>
+                <circle r="9" fill="var(--accent)" />
+                <circle r="3.2" fill="#140c1c" />
+              </g>
             </g>
           </svg>
 
@@ -204,38 +253,32 @@ export function SleepClockCard({
       </div>
 
       {health.loggedDays > 0 ? (
-        <div className="grid grid-cols-2 gap-2" aria-label="Resumo circadiano dos últimos 7 dias">
-          <div className="glass-sub px-2.5 py-2 rounded-xl flex flex-col gap-0.5 min-w-0">
-            <span
-              className="text-[10px] font-semibold uppercase tracking-wide truncate"
-              style={{ color: 'var(--text-subtle)' }}
-            >
+        <div className="grid grid-cols-2 gap-2" aria-label="Saúde do sono na semana">
+          <div className="glass-sub px-2.5 py-2 flex flex-col gap-0.5 min-w-0">
+            <span className="text-[10px] font-semibold" style={{ color: 'var(--text-subtle)' }}>
               Regularidade
             </span>
-            <div className="flex items-baseline gap-1 min-w-0 flex-wrap leading-tight">
-              <span className="text-xs font-bold tabular-nums">
+            <div className="flex items-baseline gap-1 min-w-0">
+              <span className="text-xs font-bold truncate">
                 {health.regularityLabel ?? 'Coletando'}
               </span>
               {health.bedtimeSpreadMins !== null ? (
                 <span
-                  className="text-[10px] font-semibold tabular-nums"
+                  className="text-[10px] tabular-nums shrink-0"
                   style={{ color: 'var(--text-subtle)' }}
                 >
-                  ±{health.bedtimeSpreadMins}min
+                  ±{health.bedtimeSpreadMins}m
                 </span>
               ) : null}
             </div>
           </div>
 
-          <div className="glass-sub px-2.5 py-2 rounded-xl flex flex-col gap-0.5 min-w-0">
-            <span
-              className="text-[10px] font-semibold uppercase tracking-wide truncate"
-              style={{ color: 'var(--text-subtle)' }}
-            >
+          <div className="glass-sub px-2.5 py-2 flex flex-col gap-0.5 min-w-0">
+            <span className="text-[10px] font-semibold" style={{ color: 'var(--text-subtle)' }}>
               Saldo 7d
             </span>
             <span
-              className="text-xs font-bold tabular-nums leading-tight truncate"
+              className="text-xs font-bold tabular-nums truncate"
               style={{
                 color:
                   health.debtHours < 0.5
@@ -243,47 +286,100 @@ export function SleepClockCard({
                     : 'color-mix(in srgb, #f59e0b 65%, var(--text-main))',
               }}
             >
-              {health.debtHours < 0.5
-                ? 'Sem dívida'
-                : `Dívida: ${formatHoursHM(health.debtHours)}`}
+              {health.debtHours < 0.5 ? 'Sem dívida' : `Dívida: ${formatHoursHM(health.debtHours)}`}
             </span>
           </div>
         </div>
       ) : null}
 
+      {/* Controles − / horário editável / + (passo configurável em Do seu jeito: 10 ou 15 min) */}
       <div className="grid grid-cols-2 gap-2.5">
-        <div>
-          <label
-            htmlFor={`sleep-start-${dateKey}`}
-            className="text-xs font-semibold block mb-1.5"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            Dormi às
-          </label>
-          <input
-            id={`sleep-start-${dateKey}`}
-            type="time"
-            value={minsToHHMM(log.sleepStart)}
-            onChange={(e) => handleTimeChange('start', e.target.value)}
-            className="pill-input w-full px-3 py-2 text-xs sm:text-sm font-bold tabular-nums cursor-pointer"
-          />
+        <div className="min-w-0">
+          <div className="flex items-center justify-between mb-1.5 px-0.5">
+            <label
+              htmlFor={`sleep-start-${dateKey}`}
+              className="text-xs font-semibold"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Dormi às
+            </label>
+            <span
+              className="text-[10px] font-medium tabular-nums"
+              style={{ color: 'var(--text-subtle)' }}
+            >
+              ±{sleepStepMins}m
+            </span>
+          </div>
+          <div className="glass-sub p-1 flex items-center justify-between gap-0.5">
+            <button
+              type="button"
+              onClick={() => handleAdjust('start', -1)}
+              aria-label={`Diminuir horário de dormir em ${sleepStepMins} minutos`}
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-base font-bold hover:bg-[var(--glass-bg-hover)] active:scale-90 transition cursor-pointer shrink-0"
+            >
+              −
+            </button>
+            <input
+              id={`sleep-start-${dateKey}`}
+              type="time"
+              value={minsToHHMM(log.sleepStart)}
+              onChange={(e) => handleTimeChange('start', e.target.value)}
+              className="sleep-time-input flex-1 min-w-0 bg-transparent border-0 text-center text-xs sm:text-sm font-extrabold tabular-nums outline-none cursor-pointer"
+              style={{ color: 'var(--text-main)' }}
+            />
+            <button
+              type="button"
+              onClick={() => handleAdjust('start', 1)}
+              aria-label={`Aumentar horário de dormir em ${sleepStepMins} minutos`}
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-base font-bold hover:bg-[var(--glass-bg-hover)] active:scale-90 transition cursor-pointer shrink-0"
+            >
+              +
+            </button>
+          </div>
         </div>
 
-        <div>
-          <label
-            htmlFor={`sleep-wake-${dateKey}`}
-            className="text-xs font-semibold block mb-1.5"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            Acordei às
-          </label>
-          <input
-            id={`sleep-wake-${dateKey}`}
-            type="time"
-            value={minsToHHMM(log.sleepWake)}
-            onChange={(e) => handleTimeChange('wake', e.target.value)}
-            className="pill-input w-full px-3 py-2 text-xs sm:text-sm font-bold tabular-nums cursor-pointer"
-          />
+        <div className="min-w-0">
+          <div className="flex items-center justify-between mb-1.5 px-0.5">
+            <label
+              htmlFor={`sleep-wake-${dateKey}`}
+              className="text-xs font-semibold"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Acordei às
+            </label>
+            <span
+              className="text-[10px] font-medium tabular-nums"
+              style={{ color: 'var(--text-subtle)' }}
+            >
+              ±{sleepStepMins}m
+            </span>
+          </div>
+          <div className="glass-sub p-1 flex items-center justify-between gap-0.5">
+            <button
+              type="button"
+              onClick={() => handleAdjust('wake', -1)}
+              aria-label={`Diminuir horário de acordar em ${sleepStepMins} minutos`}
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-base font-bold hover:bg-[var(--glass-bg-hover)] active:scale-90 transition cursor-pointer shrink-0"
+            >
+              −
+            </button>
+            <input
+              id={`sleep-wake-${dateKey}`}
+              type="time"
+              value={minsToHHMM(log.sleepWake)}
+              onChange={(e) => handleTimeChange('wake', e.target.value)}
+              className="sleep-time-input flex-1 min-w-0 bg-transparent border-0 text-center text-xs sm:text-sm font-extrabold tabular-nums outline-none cursor-pointer"
+              style={{ color: 'var(--text-main)' }}
+            />
+            <button
+              type="button"
+              onClick={() => handleAdjust('wake', 1)}
+              aria-label={`Aumentar horário de acordar em ${sleepStepMins} minutos`}
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center text-base font-bold hover:bg-[var(--glass-bg-hover)] active:scale-90 transition cursor-pointer shrink-0"
+            >
+              +
+            </button>
+          </div>
         </div>
       </div>
     </GlassPanel>

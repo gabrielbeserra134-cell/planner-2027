@@ -4,6 +4,7 @@ import type { DailyLog, HabitConfig } from '@/types/planner';
 import { WEEKDAY_LETTER } from '@/utils/constants';
 import { addDays, getStartOfWeek, parseDateKey, toDateKey } from '@/utils/date';
 import { countWeeklyWorkouts } from '@/utils/selectors';
+import { triggerFeedback } from '@/utils/feedback';
 import { CareCardHeader } from './CareCardHeader';
 
 export interface WorkoutBarbellCardProps {
@@ -136,7 +137,10 @@ export function WorkoutBarbellCard({
             <button
               key={dk}
               type="button"
-              onClick={() => onToggleWorkout(dk)}
+              onClick={() => {
+                triggerFeedback(done ? 'uncheck' : 'check');
+                onToggleWorkout(dk);
+              }}
               aria-pressed={done}
               aria-label={`Alternar treino de ${dk}`}
               className="w-8 h-8 rounded-lg flex items-center justify-center text-[11px] font-bold transition cursor-pointer"
@@ -154,7 +158,10 @@ export function WorkoutBarbellCard({
 
       <button
         type="button"
-        onClick={() => onToggleWorkout(dateKey)}
+        onClick={() => {
+          triggerFeedback(log.treino ? 'uncheck' : 'check');
+          onToggleWorkout(dateKey);
+        }}
         className={`w-full py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
           log.treino ? 'glass-sub hover:brightness-110' : 'hover:brightness-105 active:scale-[0.98]'
         }`}

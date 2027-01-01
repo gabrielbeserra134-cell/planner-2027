@@ -19,6 +19,7 @@ export function useThemeSync(): void {
   const tone = usePlannerStore((s) => s.settings.tone);
   const autoDark = usePlannerStore((s) => s.settings.autoDark);
   const palette = usePlannerStore((s) => s.settings.palette);
+  const animationsEnabled = usePlannerStore((s) => s.settings.animationsEnabled !== false);
 
   useEffect(() => {
     const apply = () => {
@@ -28,6 +29,7 @@ export function useThemeSync(): void {
         el.setAttribute('data-style', style);
         el.setAttribute('data-tone', effectiveTone);
         el.setAttribute('data-palette', palette);
+        el.setAttribute('data-motion', animationsEnabled ? 'on' : 'off');
       }
 
       const paletteMeta = PALETTES.find((p) => p.id === palette) ?? PALETTES[0];
@@ -48,5 +50,5 @@ export function useThemeSync(): void {
     if (!autoDark) return;
     const interval = window.setInterval(apply, 60_000);
     return () => window.clearInterval(interval);
-  }, [style, tone, autoDark, palette]);
+  }, [style, tone, autoDark, palette, animationsEnabled]);
 }

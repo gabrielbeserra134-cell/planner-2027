@@ -163,7 +163,7 @@ export function MetasView() {
       </div>
 
       {visibleGoals.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
+        <div className="stagger-children grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
           {visibleGoals.map((goal) => (
             <GoalCard
               key={goal.id}
