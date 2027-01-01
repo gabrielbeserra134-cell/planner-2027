@@ -78,8 +78,7 @@ export function BottomNav() {
           onClick={() => setMoreOpen(false)}
         >
           <div
-            className="fixed left-3 right-3 bottom-[84px] glass-panel p-4 flex flex-col gap-2"
-            style={{ background: 'var(--modal-bg)' }}
+            className="fixed left-3 right-3 bottom-[84px] bottom-nav-frosted p-4 flex flex-col gap-2"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-1 pb-1">
@@ -129,7 +128,7 @@ export function BottomNav() {
 
       <nav
         aria-label="Navegação mobile"
-        className="lg:hidden fixed bottom-3 left-3 right-3 glass-panel px-1.5 py-1.5 grid gap-0.5 items-center z-40"
+        className="lg:hidden fixed bottom-3 left-3 right-3 bottom-nav-frosted px-1.5 py-1.5 grid gap-0.5 items-center z-40"
         style={{
           gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))`,
           paddingBottom: 'calc(0.375rem + env(safe-area-inset-bottom, 0px))',
@@ -146,13 +145,21 @@ export function BottomNav() {
                 setActiveTab(id);
               }}
               aria-current={isActive ? 'page' : undefined}
-              className="flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-medium transition cursor-pointer min-w-0"
+              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] transition cursor-pointer min-w-0 ${
+                isActive ? 'font-semibold' : 'font-medium'
+              }`}
               style={{
-                background: isActive ? 'var(--glass-strong)' : 'transparent',
-                color: isActive ? 'var(--text-main)' : 'var(--text-subtle)',
+                background: isActive
+                  ? 'color-mix(in srgb, var(--accent) 18%, var(--glass-strong))'
+                  : 'transparent',
+                color: isActive ? 'var(--text-main)' : 'var(--text-muted)',
               }}
             >
-              <Icon className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+              <Icon
+                className="w-4 h-4 flex-shrink-0"
+                style={isActive ? { color: 'var(--accent)' } : undefined}
+                aria-hidden="true"
+              />
               <span className="truncate max-w-full">{mobileLabel}</span>
             </button>
           );
@@ -163,13 +170,23 @@ export function BottomNav() {
             type="button"
             onClick={() => setMoreOpen((v) => !v)}
             aria-expanded={moreOpen}
-            className="flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-medium transition cursor-pointer min-w-0"
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] transition cursor-pointer min-w-0 ${
+              isOverflowActive || moreOpen ? 'font-semibold' : 'font-medium'
+            }`}
             style={{
-              background: isOverflowActive || moreOpen ? 'var(--glass-strong)' : 'transparent',
-              color: isOverflowActive || moreOpen ? 'var(--text-main)' : 'var(--text-subtle)',
+              background:
+                isOverflowActive || moreOpen
+                  ? 'color-mix(in srgb, var(--accent) 18%, var(--glass-strong))'
+                  : 'transparent',
+              color:
+                isOverflowActive || moreOpen ? 'var(--text-main)' : 'var(--text-muted)',
             }}
           >
-            <MoreHorizontal className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+            <MoreHorizontal
+              className="w-4 h-4 flex-shrink-0"
+              style={isOverflowActive || moreOpen ? { color: 'var(--accent)' } : undefined}
+              aria-hidden="true"
+            />
             <span className="truncate max-w-full">Mais</span>
           </button>
         ) : null}

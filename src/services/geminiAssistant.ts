@@ -1,6 +1,7 @@
 import { normalizeGeminiModel } from '@/store/seed';
 import { usePlannerStore } from '@/store/usePlannerStore';
 import type {
+  EnergyLevel,
   GoalCategory,
   GoalItem,
   MoodId,
@@ -10,8 +11,18 @@ import type {
   ToneMode,
 } from '@/types/planner';
 import { GOAL_CATEGORIES, MOODS, PALETTES, SUPPLEMENT_SHIFTS, WEEKDAY_FULL } from '@/utils/constants';
-import { formatHoursHM, parseDateKey, parseTaskInput } from '@/utils/date';
-import { formatSupplementDaysLabel, getDefaultDailyLog } from '@/utils/selectors';
+import { addDays, formatHoursHM, parseDateKey, parseTaskInput, toDateKey } from '@/utils/date';
+import {
+  analyzeBodyMindPatterns,
+  buildMorningBriefing,
+  formatInsightsSummaryText,
+  formatMorningBriefingText,
+} from '@/utils/insights';
+import {
+  formatSupplementDaysLabel,
+  getDefaultDailyLog,
+  getSleepWeeklyHealth,
+} from '@/utils/selectors';
 
 export interface LocalCommandResult {
   reply: string;
@@ -86,27 +97,33 @@ export type GeminiStructuredAction =
   | { type: 'add_supplement'; name: string; shift?: SupplementShift; time?: string; days?: number[] }
   | { type: 'remove_supplement'; name: string }
   | { type: 'mark_supplement'; name?: string; names?: string[]; all?: boolean; done?: boolean }
+  | { type: 'mark_supplement_shift'; shift: SupplementShift; done?: boolean }
   | { type: 'add_task'; text: string; date?: string; time?: string; repeatWeeks?: number }
   | { type: 'complete_task'; text: string; done?: boolean }
   | { type: 'delete_task'; text: string }
   | { type: 'bring_task_to_today'; text: string }
+  | { type: 'move_task_tomorrow'; text: string }
+  | { type: 'star_task_priority'; text: string; priority?: boolean }
   | { type: 'add_water'; liters: number }
   | { type: 'set_water'; liters: number }
-  | { type: 'set_sleep'; hours: number }
+  | { type: 'set_sleep'; hours?: number; startTime?: string; wakeTime?: string }
   | { type: 'set_workout'; done: boolean; date?: string }
   | { type: 'set_nosugar'; status: 'ok' | 'broke' }
   | { type: 'add_reading'; pages: number }
   | { type: 'set_reading'; pages: number }
   | { type: 'set_mood'; mood: MoodId | null }
+  | { type: 'set_energy'; energy: EnergyLevel | null }
+  | { type: 'toggle_minimal_mode'; enabled?: boolean }
   | { type: 'add_custom_habit'; name: string; target?: number; unit?: string }
   | { type: 'remove_custom_habit'; name: string }
   | { type: 'toggle_custom_habit'; name: string; delta?: number }
   | { type: 'toggle_habit_active'; name: string; active?: boolean }
   | { type: 'set_habit_target'; name: string; target: number }
   | { type: 'add_goal'; title: string; category?: GoalCategory | string; steps?: string[]; target?: number; unit?: string }
+  | { type: 'update_goal'; goalId?: string; goalTitle?: string; title?: string; category?: GoalCategory | string; target?: number; unit?: string }
   | { type: 'delete_goal'; goalId?: string; title?: string; category?: GoalCategory | string }
-  | { type: 'add_goal_step'; goalId?: string; goalTitle?: string; stepText: string }
-  | { type: 'edit_goal_step'; goalId?: string; goalTitle?: string; stepText: string; newText: string }
+  | { type: 'add_goal_step'; goalId?: string; goalTitle?: string; stepText: string; dueDate?: string }
+  | { type: 'edit_goal_step'; goalId?: string; goalTitle?: string; stepText: string; newText: string; dueDate?: string }
   | { type: 'delete_goal_step'; goalId?: string; goalTitle?: string; stepText: string }
   | { type: 'complete_goal_step'; goalId?: string; goalTitle?: string; stepText: string; done?: boolean }
   | { type: 'adjust_goal_quantity'; goalId?: string; goalTitle?: string; delta: number }
@@ -128,6 +145,12 @@ const SHIFT_LABEL_MAP = new Map(SUPPLEMENT_SHIFTS.map((s) => [s.id, s.label]));
 const ALLOWED_PALETTES = new Set<string>(PALETTES.map((p) => p.id));
 const ALLOWED_MOODS = new Set<string>(MOODS.map((m) => m.id));
 const ALLOWED_SHIFTS = new Set<string>(['manha', 'tarde', 'noite']);
+const ALLOWED_ENERGIES = new Set<string>(['baixa', 'media', 'alta']);
+const ENERGY_LABEL_MAP: Record<EnergyLevel, string> = {
+  baixa: 'Baixa',
+  media: 'Média',
+  alta: 'Alta',
+};
 
 function normalizeText(value: string): string {
   return value
@@ -414,6 +437,74 @@ function parseShiftFromText(norm: string): SupplementShift | undefined {
   return undefined;
 }
 
+function parseClockTimeMinutes(raw?: string | null): number | null {
+  if (!raw) return null;
+  const norm = normalizeText(raw);
+  if (/\bmeia[- ]?noite\b/.test(norm)) return 0;
+  if (/\bmeio[- ]?dia\b/.test(norm)) return 720;
+
+  const wordHours: Record<string, number> = {
+    uma: 1,
+    um: 1,
+    duas: 2,
+    dois: 2,
+    tres: 3,
+    quatro: 4,
+    cinco: 5,
+    seis: 6,
+    sete: 7,
+    oito: 8,
+    nove: 9,
+    dez: 10,
+    onze: 11,
+    doze: 12,
+  };
+
+  const hm = norm.match(/\b(\d{1,2})\s*(?::|h)\s*(\d{2})?\b/);
+  if (hm) {
+    const h = Number(hm[1]);
+    const m = hm[2] ? Number(hm[2]) : 0;
+    if (Number.isFinite(h) && h >= 0 && h <= 23 && Number.isFinite(m) && m >= 0 && m <= 59) {
+      return h * 60 + m;
+    }
+  }
+
+  const numMeia = norm.match(/\b(\d{1,2})\s+e\s+meia\b/);
+  if (numMeia) {
+    const h = Number(numMeia[1]);
+    if (Number.isFinite(h) && h >= 0 && h <= 23) return h * 60 + 30;
+  }
+
+  const wordMeia = norm.match(
+    /\b(uma|um|duas|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)\s+e\s+meia\b/
+  );
+  if (wordMeia) {
+    return (wordHours[wordMeia[1]] ?? 0) * 60 + 30;
+  }
+
+  const wordOnly = norm.match(
+    /\b(uma|um|duas|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)\s*(?:horas?)?\b/
+  );
+  if (wordOnly) {
+    return (wordHours[wordOnly[1]] ?? 0) * 60;
+  }
+
+  const intOnly = norm.match(/\b(\d{1,2})\b/);
+  if (intOnly) {
+    const h = Number(intOnly[1]);
+    if (Number.isFinite(h) && h >= 0 && h <= 23) return h * 60;
+  }
+
+  return null;
+}
+
+function formatMinutesHHMM(mins: number): string {
+  const norm = ((Math.round(mins) % 1440) + 1440) % 1440;
+  const h = Math.floor(norm / 60);
+  const m = norm % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 function parseTimeFromText(norm: string): string | undefined {
   const m = norm.match(/(?:as|às|horario|hora)?\s*(\d{1,2})\s*(?:h|:)\s*(\d{2})?\b/);
   if (!m) return undefined;
@@ -553,6 +644,22 @@ export function executeStructuredActions(actions: GeminiStructuredAction[]): str
         break;
       }
 
+      case 'mark_supplement_shift': {
+        if (!act.shift || typeof act.shift !== 'string') break;
+        const shiftNorm = normalizeText(act.shift);
+        if (!ALLOWED_SHIFTS.has(shiftNorm)) break;
+        const shift = shiftNorm as SupplementShift;
+        const targetDone = act.done !== undefined ? Boolean(act.done) : true;
+        store.markSupplementsByShift(dateKey, shift, targetDone);
+        const shiftLabel = (SHIFT_LABEL_MAP.get(shift) ?? shift).toLowerCase();
+        summaries.push(
+          targetDone
+            ? `Suplementos da ${shiftLabel} marcados!`
+            : `Suplementos da ${shiftLabel} desmarcados.`
+        );
+        break;
+      }
+
       case 'add_task': {
         if (!act.text?.trim()) break;
         const targetDate = act.date && /^\d{4}-\d{2}-\d{2}$/.test(act.date) ? act.date : dateKey;
@@ -644,6 +751,73 @@ export function executeStructuredActions(actions: GeminiStructuredAction[]): str
         break;
       }
 
+      case 'move_task_tomorrow': {
+        if (!act.text?.trim()) break;
+        const queryNorm = normalizeText(act.text);
+        const allTasks = usePlannerStore.getState().tasks;
+        const match =
+          allTasks.find(
+            (t) => !t.done && t.date === dateKey && normalizeText(t.text) === queryNorm
+          ) ??
+          allTasks.find(
+            (t) =>
+              !t.done &&
+              t.date === dateKey &&
+              (normalizeText(t.text).includes(queryNorm) || queryNorm.includes(normalizeText(t.text)))
+          ) ??
+          allTasks.find(
+            (t) =>
+              !t.done &&
+              (normalizeText(t.text).includes(queryNorm) || queryNorm.includes(normalizeText(t.text)))
+          ) ??
+          allTasks.find(
+            (t) =>
+              normalizeText(t.text).includes(queryNorm) || queryNorm.includes(normalizeText(t.text))
+          );
+        if (match) {
+          const tomorrowKey = toDateKey(addDays(parseDateKey(dateKey), 1));
+          store.moveTaskToDate(match.id, tomorrowKey);
+          summaries.push(`Tarefa "${match.text}" movida para amanhã (${tomorrowKey})!`);
+        }
+        break;
+      }
+
+      case 'star_task_priority': {
+        if (!act.text?.trim()) break;
+        const queryNorm = normalizeText(act.text);
+        const allTasks = usePlannerStore.getState().tasks;
+        const match =
+          allTasks.find(
+            (t) => !t.done && t.date === dateKey && normalizeText(t.text) === queryNorm
+          ) ??
+          allTasks.find(
+            (t) =>
+              !t.done &&
+              t.date === dateKey &&
+              (normalizeText(t.text).includes(queryNorm) || queryNorm.includes(normalizeText(t.text)))
+          ) ??
+          allTasks.find(
+            (t) =>
+              !t.done &&
+              (normalizeText(t.text).includes(queryNorm) || queryNorm.includes(normalizeText(t.text)))
+          ) ??
+          allTasks.find(
+            (t) =>
+              normalizeText(t.text).includes(queryNorm) || queryNorm.includes(normalizeText(t.text))
+          );
+        if (match) {
+          const forced = typeof act.priority === 'boolean' ? act.priority : undefined;
+          store.toggleTaskPriority(match.id, forced);
+          const updated = usePlannerStore.getState().tasks.find((t) => t.id === match.id);
+          summaries.push(
+            updated?.priority
+              ? `Tarefa "${match.text}" marcada como prioridade!`
+              : `Prioridade removida de "${match.text}".`
+          );
+        }
+        break;
+      }
+
       case 'add_water': {
         const liters = Number(act.liters);
         if (Number.isFinite(liters) && liters !== 0) {
@@ -670,6 +844,16 @@ export function executeStructuredActions(actions: GeminiStructuredAction[]): str
       }
 
       case 'set_sleep': {
+        const startMins = parseClockTimeMinutes(act.startTime);
+        const wakeMins = parseClockTimeMinutes(act.wakeTime);
+        if (startMins !== null && wakeMins !== null) {
+          store.setSleepTimes(dateKey, startMins, wakeMins);
+          const updated = usePlannerStore.getState().dailyLogs[dateKey]?.sono ?? 0;
+          summaries.push(
+            `Sono registrado: ${formatMinutesHHMM(startMins)} às ${formatMinutesHHMM(wakeMins)} (${formatHoursHM(updated)})`
+          );
+          break;
+        }
         const hours = Number(act.hours);
         if (Number.isFinite(hours) && hours > 0) {
           store.setSleepHours(dateKey, hours);
@@ -728,6 +912,33 @@ export function executeStructuredActions(actions: GeminiStructuredAction[]): str
           const moodLabel = MOODS.find((m) => m.id === act.mood)?.label ?? act.mood;
           summaries.push(`Humor registrado: ${moodLabel}`);
         }
+        break;
+      }
+
+      case 'set_energy': {
+        if (act.energy === null) {
+          store.setEnergy(dateKey, null);
+          summaries.push('Energia limpa.');
+        } else if (typeof act.energy === 'string') {
+          const energyNorm = normalizeText(act.energy);
+          if (ALLOWED_ENERGIES.has(energyNorm)) {
+            const energy = energyNorm as EnergyLevel;
+            store.setEnergy(dateKey, energy);
+            summaries.push(`Energia registrada: ${ENERGY_LABEL_MAP[energy]}`);
+          }
+        }
+        break;
+      }
+
+      case 'toggle_minimal_mode': {
+        const forced = typeof act.enabled === 'boolean' ? act.enabled : undefined;
+        store.toggleMinimalMode(dateKey, forced);
+        const enabledNow = Boolean(usePlannerStore.getState().dailyLogs[dateKey]?.minimalMode);
+        summaries.push(
+          enabledNow
+            ? 'Dia leve ativado (metas reduzidas).'
+            : 'Dia leve desativado (metas normais).'
+        );
         break;
       }
 
@@ -823,6 +1034,42 @@ export function executeStructuredActions(actions: GeminiStructuredAction[]): str
         break;
       }
 
+      case 'update_goal': {
+        const goal = findMatchingGoal(usePlannerStore.getState().goals, {
+          goalId: act.goalId,
+          title: act.goalTitle,
+        });
+        if (!goal) break;
+        const patch: { title?: string; category?: GoalCategory; target?: number; unit?: string } = {};
+        if (act.title?.trim()) {
+          if (isFinancialText(act.title)) break;
+          patch.title = act.title.trim();
+        }
+        if (act.category?.trim()) {
+          const resolved = resolveGoalCategory(act.category, patch.title ?? goal.title);
+          if (!resolved) break;
+          patch.category = resolved;
+        }
+        if (goal.type === 'quantity') {
+          if (typeof act.target === 'number' && Number.isFinite(act.target) && act.target > 0) {
+            patch.target = Math.max(1, Math.round(act.target));
+          }
+          if (typeof act.unit === 'string') {
+            patch.unit = act.unit.trim();
+          }
+        }
+        if (Object.keys(patch).length > 0) {
+          store.updateGoal(goal.id, patch);
+          const updated = usePlannerStore.getState().goals.find((g) => g.id === goal.id);
+          const meta =
+            updated?.type === 'quantity'
+              ? ` (${updated.current ?? 0}/${updated.target ?? 1}${updated.unit ? ` ${updated.unit}` : ''})`
+              : '';
+          summaries.push(`Meta "${updated?.title ?? goal.title}" atualizada${meta}!`);
+        }
+        break;
+      }
+
       case 'delete_goal': {
         const goal = findMatchingGoal(usePlannerStore.getState().goals, {
           goalId: act.goalId,
@@ -843,7 +1090,7 @@ export function executeStructuredActions(actions: GeminiStructuredAction[]): str
           title: act.goalTitle,
         });
         if (goal) {
-          store.addGoalStep(goal.id, act.stepText.trim());
+          store.addGoalStep(goal.id, act.stepText.trim(), act.dueDate);
           summaries.push(`Passo "${act.stepText.trim()}" adicionado em "${goal.title}"!`);
         }
         break;
@@ -869,7 +1116,7 @@ export function executeStructuredActions(actions: GeminiStructuredAction[]): str
               tokenizeGoalText(s.text).some((tok) => stepTokens.has(tok))
             );
           if (step) {
-            store.updateGoalStep(goal.id, step.id, act.newText.trim());
+            store.updateGoalStep(goal.id, step.id, act.newText.trim(), act.dueDate);
             summaries.push(`Passo atualizado para "${act.newText.trim()}" em "${goal.title}"!`);
             break;
           }
@@ -1270,8 +1517,9 @@ export function handleLocalCommand(raw: string): LocalCommandResult {
     doesSupplementMatchSpeech(sup.name, speechNorm)
   );
   const mentionsMetaOrHabit =
-    /\b(suplemento\w*|tomad[ao]s?|meta\w*|treino|treinei|agua|sem\s+acucar)\b/.test(speechNorm) ||
-    mentionsRegisteredSupplement;
+    /\b(suplemento\w*|tomad[ao]s?|meta\w*|treino|treinei|agua|sem\s+acucar|energia|bateria|dia\s+leve|modo\s+leve|modo\s+minimo)\b/.test(
+      speechNorm
+    ) || mentionsRegisteredSupplement;
 
   const isExplicitTaskCommand =
     !mentionsMetaOrHabit &&
@@ -1281,6 +1529,57 @@ export function handleLocalCommand(raw: string): LocalCommandResult {
 
   // Perguntas abertas/conversacionais puras não devem disparar leitura/água/sono/agenda no modo offline
   const looksLikePureConversation = isConversationalQuery(trimmed, norm);
+
+  // 0. Briefing da manhã & Análise de padrões/insights (100% leitura offline)
+  if (/\b(briefing|resumo\s+do\s+dia|plano\s+do\s+dia|como\s+esta\s+(?:o\s+)?meu\s+dia)\b/.test(norm)) {
+    const briefing = buildMorningBriefing(
+      {
+        settings: store.settings,
+        dailyLogs: store.dailyLogs,
+        tasks: store.tasks,
+        habits: store.habits,
+        goals: store.goals,
+      },
+      dateKey
+    );
+    return { reply: formatMorningBriefingText(briefing), actions: [] };
+  }
+
+  if (
+    /\b(analis\w*[\s\S]*padro\w*|analis\w*[\s\S]*semana|analis\w*[\s\S]*mes|padroes\s+de\s+sono|insights?)\b/.test(
+      norm
+    )
+  ) {
+    const insights = analyzeBodyMindPatterns(
+      {
+        dailyLogs: store.dailyLogs,
+        tasks: store.tasks,
+        habits: store.habits,
+        goals: store.goals,
+      },
+      dateKey,
+      30
+    );
+    return { reply: formatInsightsSummaryText(insights), actions: [] };
+  }
+
+  // 0.1 Mover tarefa para amanhã ("mover/passar/adiar <texto> para amanhã")
+  const moveTomorrowMatch =
+    !looksLikePureConversation &&
+    trimmed.match(
+      /\b(?:mov(?:a|e|er)|pass(?:a|e|ar)|adi(?:a|e|ar))\s+(?:a\s+tarefa\s+)?(.+?)\s+(?:para|pra)\s+amanh[aã][.,;!?]*$/i
+    );
+  if (moveTomorrowMatch) {
+    const taskText = moveTomorrowMatch[1].replace(/^["'“”]|["'“”]$/g, '').trim();
+    if (taskText.length >= 2) {
+      const done = executeStructuredActions([{ type: 'move_task_tomorrow', text: taskText }]);
+      if (done.length) return { reply: done.join(' • '), actions: done };
+      return {
+        reply: `Não encontrei nenhuma tarefa correspondente a "${taskText}" para mover para amanhã.`,
+        actions: [],
+      };
+    }
+  }
 
   // 0A. Adicionar ou remover suplemento ("adicione o suplemento X", "em suplementos, adicione X", "adicione aí nos meus suplementos uma dose de whey diariamente")
   const addSupMatch =
@@ -1445,10 +1744,19 @@ export function handleLocalCommand(raw: string): LocalCommandResult {
     }
   }
 
-  // 0D. Marcar suplementos tomados (suporta múltiplos e nome-base, ex: "creatina e meu ômega")
+  // 0D. Marcar suplementos tomados (suporta turno, múltiplos e nome-base, ex: "creatina e meu ômega")
   let matchedSupplement = false;
   if (!isExplicitTaskCommand && !looksLikePureConversation) {
-    if (/\btodos\s+(?:os\s+)?suplementos\b/.test(speechNorm)) {
+    const shiftTakenMatch = speechNorm.match(
+      /\btomei\s+(?:todos\s+)?(?:os\s+)?(?:suplementos?\s+)?da\s+(manha|tarde|noite)\b/
+    );
+    if (shiftTakenMatch) {
+      const shift = shiftTakenMatch[1] as SupplementShift;
+      store.markSupplementsByShift(dateKey, shift, true);
+      const shiftLabel = (SHIFT_LABEL_MAP.get(shift) ?? shift).toLowerCase();
+      actions.push(`Suplementos da ${shiftLabel} marcados!`);
+      matchedSupplement = true;
+    } else if (/\btodos\s+(?:os\s+)?suplementos\b/.test(speechNorm)) {
       store.markAllSupplementsForDay(dateKey, true);
       actions.push('Todos os suplementos de hoje marcados!');
       matchedSupplement = true;
@@ -1555,27 +1863,44 @@ export function handleLocalCommand(raw: string): LocalCommandResult {
     }
   }
 
-  // 2. Sono
-  if (!isExplicitTaskCommand && !looksLikePureConversation && /\b(dormi|sono)\b/.test(norm)) {
-    const decMatch = norm.match(/(\d+[.,]\d+)\s*(?:h|horas?)\b/);
-    const hmMatch = norm.match(/(\d{1,2})\s*[h:]\s*(\d{1,2})?/);
-    const intHoursMatch = norm.match(/(\d{1,2})\s*horas?\b/);
+  // 2. Sono (suporta intervalo exato "fui dormir meia-noite e acordei 6:30" ou duração "dormi 7h30")
+  if (!isExplicitTaskCommand && !looksLikePureConversation && /\b(dormi|dormir|deitei|acordei|sono)\b/.test(norm)) {
+    const startClauseMatch = norm.match(
+      /(?:fui\s+dormir|dormi|deitei)(?:\s+(?:as|por\s+volta\s+das|perto\s+das|la\s+pelas?))?\s+([^.,;]+?)(?=\s+(?:e\s+)?(?:acordei|levantei|despertei)|$)/
+    );
+    const wakeClauseMatch = norm.match(
+      /(?:acordei|levantei|despertei)(?:\s+(?:as|por\s+volta\s+das|perto\s+das|la\s+pelas?))?\s+([^.,;]+)/
+    );
+    const parsedStart = startClauseMatch ? parseClockTimeMinutes(startClauseMatch[1]) : null;
+    const parsedWake = wakeClauseMatch ? parseClockTimeMinutes(wakeClauseMatch[1]) : null;
 
-    let hours: number | null = null;
-    if (decMatch) {
-      hours = Number(decMatch[1].replace(',', '.'));
-    } else if (hmMatch) {
-      const h = Number(hmMatch[1]);
-      const m = hmMatch[2] ? Number(hmMatch[2]) : 0;
-      hours = h + m / 60;
-    } else if (intHoursMatch) {
-      hours = Number(intHoursMatch[1]);
-    }
+    if (parsedStart !== null && parsedWake !== null) {
+      store.setSleepTimes(dateKey, parsedStart, parsedWake);
+      const updatedSleep = usePlannerStore.getState().dailyLogs[dateKey]?.sono ?? 0;
+      actions.push(
+        `Sono registrado: ${formatMinutesHHMM(parsedStart)} às ${formatMinutesHHMM(parsedWake)} (${formatHoursHM(updatedSleep)})`
+      );
+    } else if (/\b(dormi|sono)\b/.test(norm)) {
+      const decMatch = norm.match(/(\d+[.,]\d+)\s*(?:h|horas?)\b/);
+      const hmMatch = norm.match(/(\d{1,2})\s*[h:]\s*(\d{1,2})?/);
+      const intHoursMatch = norm.match(/(\d{1,2})\s*horas?\b/);
 
-    if (hours !== null && Number.isFinite(hours) && hours > 0) {
-      store.setSleepHours(dateKey, hours);
-      const updatedSleep = usePlannerStore.getState().dailyLogs[dateKey]?.sono ?? hours;
-      actions.push(`Sono registrado: ${formatHoursHM(updatedSleep)}`);
+      let hours: number | null = null;
+      if (decMatch) {
+        hours = Number(decMatch[1].replace(',', '.'));
+      } else if (hmMatch) {
+        const h = Number(hmMatch[1]);
+        const m = hmMatch[2] ? Number(hmMatch[2]) : 0;
+        hours = h + m / 60;
+      } else if (intHoursMatch) {
+        hours = Number(intHoursMatch[1]);
+      }
+
+      if (hours !== null && Number.isFinite(hours) && hours > 0) {
+        store.setSleepHours(dateKey, hours);
+        const updatedSleep = usePlannerStore.getState().dailyLogs[dateKey]?.sono ?? hours;
+        actions.push(`Sono registrado: ${formatHoursHM(updatedSleep)}`);
+      }
     }
   }
 
@@ -1607,8 +1932,47 @@ export function handleLocalCommand(raw: string): LocalCommandResult {
     }
   }
 
-  // 5. Humor
+  // 5. Energia & Dia leve
+  let matchedEnergy = false;
+  let matchedMinimalMode = false;
   if (!isExplicitTaskCommand && !looksLikePureConversation) {
+    const energyMatch = norm.match(
+      /\b(?:energia|bateria)(?:\s+(?:fisica|mental))?(?:\s+hoje)?[\s:]+(?:(?:esta|ta|e|em|ficou|no\s+nivel|nivel)\s+)?(alta|media|baixa)\b/
+    );
+    if (energyMatch) {
+      const level = energyMatch[1] as EnergyLevel;
+      store.setEnergy(dateKey, level);
+      actions.push(`Energia registrada: ${ENERGY_LABEL_MAP[level]}`);
+      matchedEnergy = true;
+    }
+
+    const disableMinimal =
+      /\b(?:desativar|desligar|sair\s+do|encerrar|cancelar|tirar)\s+(?:o\s+)?(?:dia\s+leve|modo\s+leve|modo\s+minimo)\b/.test(
+        norm
+      ) ||
+      /\b(?:dia\s+leve|modo\s+leve|modo\s+minimo)\s+(?:off|desativado|desligado)\b/.test(norm) ||
+      /\bvoltar\s+(?:as\s+|para\s+(?:as\s+)?)?metas?\s+normais\b/.test(norm);
+    const enableMinimal =
+      !disableMinimal && /\b(?:dia\s+leve|modo\s+leve|modo\s+minimo)\b/.test(norm);
+
+    if (disableMinimal) {
+      store.toggleMinimalMode(dateKey, false);
+      actions.push('Dia leve desativado (metas normais).');
+      matchedMinimalMode = true;
+    } else if (enableMinimal) {
+      store.toggleMinimalMode(dateKey, true);
+      actions.push('Dia leve ativado (metas reduzidas).');
+      matchedMinimalMode = true;
+    }
+  }
+
+  // 5B. Humor (evita confundir "energia baixa" ou "modo leve" com humor quando não há menção explícita de humor)
+  const hasExplicitMoodCue = /\b(humor|sentindo|me sinto|sinto)\b/.test(norm);
+  if (
+    !isExplicitTaskCommand &&
+    !looksLikePureConversation &&
+    ((!matchedEnergy && !matchedMinimalMode) || hasExplicitMoodCue)
+  ) {
     const moodId = detectMood(norm);
     if (moodId) {
       store.setMood(dateKey, moodId);
@@ -1732,7 +2096,41 @@ function buildGeminiSystemPrompt(): string {
     .join(' | ');
   const pendingTasksToday = state.tasks
     .filter((t) => t.date === state.selectedDateKey && !t.done)
+    .map((t) => `${t.priority ? '★ ' : ''}${t.time ? `${t.time} ${t.text}` : t.text}`);
+  const priorityTasksToday = state.tasks
+    .filter((t) => t.date === state.selectedDateKey && !t.done && t.priority)
     .map((t) => (t.time ? `${t.time} ${t.text}` : t.text));
+  const sleepTarget = state.habits.find((h) => h.id === 'sono')?.target ?? 8;
+  const sleepHealth = getSleepWeeklyHealth(state.dailyLogs, state.selectedDateKey, sleepTarget);
+  const sleepHealthLine =
+    sleepHealth.loggedDays > 0
+      ? `${sleepHealth.loggedDays} dia(s) registrados na semana, média ${formatHoursHM(sleepHealth.avgHours ?? 0)} (meta ${String(sleepTarget).replace('.', ',')}h), dívida ${formatHoursHM(sleepHealth.debtHours)}${sleepHealth.regularityLabel ? `, regularidade ${sleepHealth.regularityLabel}${sleepHealth.bedtimeSpreadMins !== null ? ` (±${sleepHealth.bedtimeSpreadMins} min)` : ''}` : ''}`
+      : 'sem registros nos últimos 7 dias';
+  const energyLabel = dayLog.energia ? ENERGY_LABEL_MAP[dayLog.energia] : 'não registrada';
+  const insightsSummary = analyzeBodyMindPatterns(
+    {
+      dailyLogs: state.dailyLogs,
+      tasks: state.tasks,
+      habits: state.habits,
+      goals: state.goals,
+    },
+    state.selectedDateKey,
+    30
+  )
+    .map((item) => `${item.title} (${item.detail})`)
+    .join(' | ');
+  const briefingSummary = formatMorningBriefingText(
+    buildMorningBriefing(
+      {
+        settings: state.settings,
+        dailyLogs: state.dailyLogs,
+        tasks: state.tasks,
+        habits: state.habits,
+        goals: state.goals,
+      },
+      state.selectedDateKey
+    )
+  ).replace(/\n/g, ' | ');
   const overdueTasks = state.tasks
     .filter((t) => t.date < state.selectedDateKey && !t.done)
     .slice(0, 10)
@@ -1764,12 +2162,17 @@ Você tem acesso completo e direto (LER, CRIAR, EDITAR e REMOVER) a todas as fun
 SNAPSHOT ATUAL DO PLANNER:
 - Hoje selecionado: ${state.selectedDateKey} (${weekdayName})
 - Aba aberta: ${state.activeTab}
+- Energia hoje: ${energyLabel} | Modo Dia leve: ${dayLog.minimalMode ? 'ativado' : 'desativado'}
+- Saúde do sono (7 dias): ${sleepHealthLine}
 - Suplementos cadastrados: ${supplementsSummary || 'nenhum'}
 - Hábitos (ativos e desativados): ${allHabitsSummary || 'nenhum'}
+- Prioridades de hoje (${priorityTasksToday.length}): ${priorityTasksToday.join(' | ') || 'nenhuma marcada'}
 - Tarefas pendentes hoje na Agenda: ${pendingTasksToday.join(' | ') || 'nenhuma'}
 - Tarefas atrasadas ("Ficou para trás"): ${overdueTasks.join(' | ') || 'nenhuma'}
 - Metas 2027: ${goalsSummary || 'nenhuma'}
 - Telas customizadas: ${screensSummary || 'nenhuma'}
+- Briefing do dia: ${briefingSummary}
+- Padrões detectados (30 dias): ${insightsSummary}
 
 Responda APENAS um JSON válido neste formato:
 {
@@ -1782,27 +2185,33 @@ Tipos de ação permitidos em "actions" (pode combinar VÁRIAS ações na mesma 
 - {"type":"add_supplement","name":"Whey","shift":"manha"|"tarde"|"noite","time":"08:00","days":[1,2,3,4,5]} (0=Dom..6=Sáb; omita "days" para todos os dias)
 - {"type":"remove_supplement","name":"..."}
 - {"type":"mark_supplement","names":["Creatina","Ômega 3"],"done":true} ou {"type":"mark_supplement","name":"Creatina"} ou {"type":"mark_supplement","all":true}
+- {"type":"mark_supplement_shift","shift":"manha"|"tarde"|"noite","done":true|false}
 - {"type":"add_task","text":"...","date":"YYYY-MM-DD","time":"HH:MM","repeatWeeks":1}
 - {"type":"complete_task","text":"...","done":true}
 - {"type":"delete_task","text":"..."}
 - {"type":"bring_task_to_today","text":"..."}
+- {"type":"move_task_tomorrow","text":"..."}
+- {"type":"star_task_priority","text":"...","priority":true|false}
 - {"type":"add_water","liters":0.25} (1 copo = 0.25L, 1 garrafinha = 0.5L; aceita negativo para subtrair)
 - {"type":"set_water","liters":0} (use liters: 0 para zerar/limpar/resetar a água do dia, ou um valor absoluto como 2.0)
-- {"type":"set_sleep","hours":7.5}
+- {"type":"set_sleep","startTime":"00:00","wakeTime":"06:30"} ou {"type":"set_sleep","hours":7.5}
 - {"type":"set_workout","done":true,"date":"YYYY-MM-DD"}
 - {"type":"set_nosugar","status":"ok"|"broke"}
 - {"type":"add_reading","pages":20} (aceita negativo para corrigir)
 - {"type":"set_reading","pages":0}
 - {"type":"set_mood","mood":"dificil"|"baixo"|"normal"|"bem"|"otimo"|null}
+- {"type":"set_energy","energy":"baixa"|"media"|"alta"|null}
+- {"type":"toggle_minimal_mode","enabled":true|false}
 - {"type":"add_custom_habit","name":"...","target":1,"unit":""}
 - {"type":"remove_custom_habit","name":"..."}
 - {"type":"toggle_custom_habit","name":"...","delta":1}
 - {"type":"toggle_habit_active","name":"...","active":true|false}
 - {"type":"set_habit_target","name":"...","target":3}
 - {"type":"add_goal","title":"...","category":"Saúde"|"Carreira"|"Relações"|"Aprender"|"Lazer","steps":["..."],"target":12,"unit":"livros"}
+- {"type":"update_goal","goalId":"<id_do_snapshot>","goalTitle":"...","title":"...","category":"...","target":15,"unit":"livros"}
 - {"type":"delete_goal","goalId":"<id_do_snapshot>","title":"...","category":"Carreira"}
-- {"type":"add_goal_step","goalId":"<id_do_snapshot>","goalTitle":"...","stepText":"..."}
-- {"type":"edit_goal_step","goalId":"<id_do_snapshot>","goalTitle":"...","stepText":"...","newText":"..."}
+- {"type":"add_goal_step","goalId":"<id_do_snapshot>","goalTitle":"...","stepText":"...","dueDate":"YYYY-MM-DD"}
+- {"type":"edit_goal_step","goalId":"<id_do_snapshot>","goalTitle":"...","stepText":"...","newText":"...","dueDate":"YYYY-MM-DD"}
 - {"type":"delete_goal_step","goalId":"<id_do_snapshot>","goalTitle":"...","stepText":"..."}
 - {"type":"complete_goal_step","goalId":"<id_do_snapshot>","goalTitle":"...","stepText":"...","done":true}
 - {"type":"adjust_goal_quantity","goalId":"<id_do_snapshot>","goalTitle":"...","delta":1}
@@ -1824,11 +2233,14 @@ EXEMPLOS OBRIGATÓRIOS (SIGA EXATAMENTE):
 - "Bom dia, Gemini! Olha, acabei de tomar a minha creatina e o meu ômega e acabei de beber um copo de água" → {"reply":"Bom dia! Marquei Creatina e Ômega 3 como tomados e adicionei 250 ml de água.","actions":[{"type":"mark_supplement","names":["Creatina","Ômega 3"],"done":true},{"type":"add_water","liters":0.25}]}
 - "Acabei de comprar whey. Então eu quero que você adicione aí nos meus suplementos uma dose de whey diariamente" → {"reply":"Boa! Adicionei Whey aos seus suplementos diários.","actions":[{"type":"add_supplement","name":"Whey"}]}
 - "Zere a água de hoje, por favor" → {"reply":"Pronto! Zerei a água de hoje para 0,00 L.","actions":[{"type":"set_water","liters":0}]}
+- "Fui dormir meia-noite e acordei 6:30" → {"reply":"Sono ajustado para 00:00 às 06:30 (6h30)!","actions":[{"type":"set_sleep","startTime":"00:00","wakeTime":"06:30"}]}
 - "Remove a meta da aba Carreira relacionada a projetos na marcenaria" → {"reply":"Pronto! Removi a meta 'Elevar padrão dos projetos na marcenaria' da categoria Carreira (você pode clicar em Desfazer se quiser restaurar).","actions":[{"type":"delete_goal","goalId":"<id_do_snapshot>","title":"Elevar padrão dos projetos na marcenaria","category":"Carreira"}]}
 - "A vitamina D e a creatina já foram tomadas" → {"reply":"Marquei Vitamina D e Creatina como tomados hoje!","actions":[{"type":"mark_supplement","names":["Vitamina D","Creatina"],"done":true}]}
 - "Em metas, adicione a meta de uma viagem internacional" → {"reply":"Criei a meta Viagem internacional na categoria Lazer!","actions":[{"type":"add_goal","title":"Viagem internacional","category":"Lazer"}]}
 - "Chat, me fale um pouco sobre técnicas de leitura para manter o foco" → {"reply":"Para manter o foco na leitura, vale experimentar três técnicas simples: ...","actions":[]}
 - "Vamos lá, chat, vou fazer o teste mais uma vez: eu quero que você me explique sobre disciplina" → {"reply":"Disciplina é manter consistência mesmo nos dias sem motivação. ...","actions":[]}
+- "Analise meus padrões de sono, humor, energia e hábitos dos últimos 30 dias e me dê 3 recomendações práticas" → {"reply":"Com base nos seus últimos 30 dias, aqui estão os principais padrões e 3 ações práticas: 1) ... 2) ... 3) ...","actions":[]}
+- "Hoje acordei com bateria baixa, ativa o dia leve e marca os suplementos da manhã" → {"reply":"Pronto! Registrei energia baixa, ativei o Dia leve (metas reduzidas) e marquei os suplementos da manhã.","actions":[{"type":"set_energy","energy":"baixa"},{"type":"toggle_minimal_mode","enabled":true},{"type":"mark_supplement_shift","shift":"manha","done":true}]}
 
 REGRAS CRÍTICAS:
 - VOCÊ TEM ACESSO TOTAL E DIRETO AO PLANNER (ler, criar, editar e remover). NUNCA responda "como sou um assistente de texto, não consigo visualizar a tela ou apagar metas/itens". Use o SNAPSHOT acima para identificar o item exato (mesmo com erros de ditado por voz, ex: "maçã de projetos" = "projetos na marcenaria") e emita a ação correspondente em "actions".
@@ -2148,5 +2560,249 @@ export async function runGeminiAudioRequest(
       actions: [],
       usedApi: false,
     };
+  }
+}
+
+export interface EveningJournalAnalysis {
+  highlight: string;
+  mood: MoodId | null;
+  energy: EnergyLevel | null;
+  transcript?: string;
+  usedApi: boolean;
+}
+
+function cleanVoiceJournalText(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/^(?:bom[,.\s]+|olha[,.\s]+|entao[,.\s]+|então[,.\s]+|bem[,.\s]+)/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  const capitalized = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  if (capitalized.length <= 220) return capitalized;
+  return `${capitalized.slice(0, 217).trimEnd()}...`;
+}
+
+export function analyzeEveningJournalLocal(transcript: string): EveningJournalAnalysis {
+  const norm = normalizeText(transcript);
+  const highlight = cleanVoiceJournalText(transcript);
+
+  let mood: MoodId | null = null;
+  if (
+    /\b(otimo|otima|incrivel|maravilhos\w*|excelente|muito\s+feliz|perfeito|sensacional|show)\b/.test(
+      norm
+    )
+  ) {
+    mood = 'otimo';
+  } else if (
+    /\b(dificil|pessim\w*|estress\w*|horrivel|terrivel|pesad\w*|muito\s+ruim|exaustiv\w*)\b/.test(
+      norm
+    )
+  ) {
+    mood = 'dificil';
+  } else if (/\b(desanimad\w*|triste|chatead\w*|baixo|pra\s+baixo|ruim|irritad\w*)\b/.test(norm)) {
+    mood = 'baixo';
+  } else if (/\b(normal|mais\s+ou\s+menos|tranquilo\s+ate|ok|razoavel|comum)\b/.test(norm)) {
+    mood = 'normal';
+  } else if (/\b(bem|bom|boa|produtiv\w*|feliz|legal|tranquil\w*|satisfeit\w*|grato|grata)\b/.test(norm)) {
+    mood = 'bem';
+  }
+
+  let energy: EnergyLevel | null = null;
+  if (
+    /\b(muita\s+energia|cheio\s+de\s+energia|energia\s+alta|super\s+dispost\w*|dispost\w*|animad\w*|bateria\s+cheia|energizad\w*)\b/.test(
+      norm
+    )
+  ) {
+    energy = 'alta';
+  } else if (
+    /\b(sem\s+energia|energia\s+baixa|bateria\s+baixa|exaust\w*|esgotad\w*|acabado|acabada|cansad\w*|morto\s+de\s+cansaco|fatigad\w*)\b/.test(
+      norm
+    )
+  ) {
+    energy = 'baixa';
+  } else if (/\b(energia\s+media|bateria\s+media|energia\s+ok|moderad\w*)\b/.test(norm)) {
+    energy = 'media';
+  }
+
+  return {
+    highlight,
+    mood,
+    energy,
+    transcript: transcript.trim(),
+    usedApi: false,
+  };
+}
+
+function parseEveningJson(
+  rawText: string,
+  fallbackTranscript: string
+): EveningJournalAnalysis | null {
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const tryParse = (candidate: string) => {
+    const parsed = JSON.parse(candidate) as {
+      transcript?: unknown;
+      highlight?: unknown;
+      mood?: unknown;
+      energy?: unknown;
+    };
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const moodVal =
+      typeof parsed.mood === 'string' && ALLOWED_MOODS.has(parsed.mood)
+        ? (parsed.mood as MoodId)
+        : null;
+    const energyVal =
+      typeof parsed.energy === 'string' && ALLOWED_ENERGIES.has(parsed.energy)
+        ? (parsed.energy as EnergyLevel)
+        : null;
+    const transcriptVal =
+      typeof parsed.transcript === 'string' && parsed.transcript.trim()
+        ? parsed.transcript.trim()
+        : fallbackTranscript;
+    const highlightVal =
+      typeof parsed.highlight === 'string' && parsed.highlight.trim()
+        ? parsed.highlight.trim()
+        : cleanVoiceJournalText(transcriptVal);
+    return {
+      highlight: highlightVal,
+      mood: moodVal,
+      energy: energyVal,
+      transcript: transcriptVal,
+      usedApi: true,
+    };
+  };
+
+  try {
+    return tryParse(cleaned);
+  } catch {
+    const first = cleaned.indexOf('{');
+    const last = cleaned.lastIndexOf('}');
+    if (first >= 0 && last > first) {
+      try {
+        return tryParse(cleaned.slice(first, last + 1));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+export async function summarizeEveningVoiceEntry(
+  transcript: string
+): Promise<EveningJournalAnalysis> {
+  const trimmed = transcript.trim();
+  const local = analyzeEveningJournalLocal(trimmed);
+  const state = usePlannerStore.getState();
+  const apiKey = state.integrations.geminiApiKey.trim();
+  if (!apiKey || !trimmed) {
+    return local;
+  }
+
+  try {
+    const model = normalizeGeminiModel(state.integrations.geminiModel);
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Resuma este relato curto de fim de dia em português (máximo 1 frase clara e honesta em primeira pessoa para salvar na Revisão do mês). Sugira humor e energia física somente se houver pistas no texto.\nResponda APENAS JSON válido: {"highlight":"...","mood":"dificil"|"baixo"|"normal"|"bem"|"otimo"|null,"energy":"baixa"|"media"|"alta"|null}\n\nRelato: "${trimmed}"`,
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.25,
+        },
+      }),
+    });
+
+    if (!res.ok) return local;
+    const data = (await res.json()) as GeminiGenerateResponse;
+    const rawText = extractCandidateText(data);
+    return parseEveningJson(rawText, trimmed) ?? local;
+  } catch {
+    return local;
+  }
+}
+
+export async function summarizeEveningAudioEntry(
+  audioBlob: Blob
+): Promise<EveningJournalAnalysis> {
+  const state = usePlannerStore.getState();
+  const apiKey = state.integrations.geminiApiKey.trim();
+  if (!apiKey) {
+    return {
+      highlight: '',
+      mood: null,
+      energy: null,
+      transcript: '',
+      usedApi: false,
+    };
+  }
+
+  try {
+    const base64Data = await blobToBase64(audioBlob);
+    const mimeType = (audioBlob.type || 'audio/webm').split(';')[0];
+    const model = normalizeGeminiModel(state.integrations.geminiModel);
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: 'Transcreva exatamente o áudio de fim de dia em português no campo "transcript", resuma o ponto alto do dia em 1 frase curta em primeira pessoa em "highlight", e sugira "mood" e "energy". Responda APENAS JSON válido: {"transcript":"...","highlight":"...","mood":"dificil"|"baixo"|"normal"|"bem"|"otimo"|null,"energy":"baixa"|"media"|"alta"|null}',
+              },
+              {
+                inlineData: {
+                  mimeType,
+                  data: base64Data,
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.25,
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      return { highlight: '', mood: null, energy: null, transcript: '', usedApi: false };
+    }
+    const data = (await res.json()) as GeminiGenerateResponse;
+    const rawText = extractCandidateText(data);
+    return (
+      parseEveningJson(rawText, '') ?? {
+        highlight: '',
+        mood: null,
+        energy: null,
+        transcript: '',
+        usedApi: false,
+      }
+    );
+  } catch {
+    return { highlight: '', mood: null, energy: null, transcript: '', usedApi: false };
   }
 }

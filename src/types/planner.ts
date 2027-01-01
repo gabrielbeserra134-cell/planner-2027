@@ -20,6 +20,8 @@ export type GoalCategory = 'Saúde' | 'Carreira' | 'Relações' | 'Aprender' | '
 
 export type MoodId = 'dificil' | 'baixo' | 'normal' | 'bem' | 'otimo';
 
+export type EnergyLevel = 'baixa' | 'media' | 'alta';
+
 export type HabitType =
   | 'sleep'
   | 'water'
@@ -92,6 +94,10 @@ export interface DailyLog {
   semAcucar?: NoSugarStatus;
   leitura: number;    // páginas
   humor: MoodId | null;
+  energia?: EnergyLevel | null;
+  minimalMode?: boolean;
+  dayHighlight?: string;
+  dayClosed?: boolean;
   [customHabitId: string]:
     | number
     | boolean
@@ -107,12 +113,14 @@ export interface TaskItem {
   time: string; // HH:MM ou ""
   text: string;
   done: boolean;
+  priority?: boolean;
 }
 
 export interface GoalStep {
   id: string;
   text: string;
   done: boolean;
+  dueDate?: string; // YYYY-MM-DD (opcional)
 }
 
 export interface GoalItem {
@@ -170,6 +178,7 @@ export interface PlannerSettings {
   tone: ToneMode;
   autoDark: boolean;
   palette: PaletteId;
+  soundEnabled?: boolean;
   lastSync: string | null;
 }
 

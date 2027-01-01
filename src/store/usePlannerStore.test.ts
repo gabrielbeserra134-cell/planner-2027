@@ -310,6 +310,21 @@ describe('usePlannerStore', () => {
       'Escolher curso avançado',
       'Estudar as aulas do curso',
     ]);
+
+    store.addGoalStep(goal.id, 'Fazer projeto final', '2027-03-13');
+    const addedStep = usePlannerStore
+      .getState()
+      .goals.find((g) => g.id === goal.id)!
+      .steps.find((s) => s.text === 'Fazer projeto final')!;
+    expect(addedStep.dueDate).toBe('2027-03-13');
+
+    store.updateGoalStep(goal.id, addedStep.id, 'Fazer projeto final', '');
+    expect(
+      usePlannerStore
+        .getState()
+        .goals.find((g) => g.id === goal.id)!
+        .steps.find((s) => s.id === addedStep.id)?.dueDate
+    ).toBeUndefined();
   });
 
   it('keeps updatedAt monotonic across future-clock remote merges and avoids bumping it on markSyncedAt', () => {
@@ -333,5 +348,162 @@ describe('usePlannerStore', () => {
 
     usePlannerStore.getState().addTask({ text: 'Depois do merge', date: '2027-01-02' });
     expect(usePlannerStore.getState().updatedAt).toBe(futureTs + 1);
+  });
+
+  it('updates goal title, category, and quantity target safely while clamping current', () => {
+    const store = usePlannerStore.getState();
+    const booksGoal = store.goals.find((g) => g.title === 'Ler 12 livros em 2027')!;
+    store.adjustGoalQuantity(booksGoal.id, 10);
+
+    store.updateGoal(booksGoal.id, { title: '   ' });
+    expect(
+      usePlannerStore.getState().goals.find((g) => g.id === booksGoal.id)?.title
+    ).toBe('Ler 12 livros em 2027');
+
+    store.updateGoal(booksGoal.id, {
+      title: 'Ler 8 livros em 2027',
+      category: 'Lazer',
+      target: 8,
+      unit: 'livros',
+    });
+
+    const updated = usePlannerStore.getState().goals.find((g) => g.id === booksGoal.id)!;
+    expect(updated.title).toBe('Ler 8 livros em 2027');
+    expect(updated.category).toBe('Lazer');
+    expect(updated.target).toBe(8);
+    expect(updated.current).toBe(8);
+  });
+
+  it('creates step goals from objects with optional valid dueDate while staying backwards-compatible with string arrays', () => {
+    const store = usePlannerStore.getState();
+
+    store.addGoal({
+      title: 'Certificação cloud',
+      category: 'Carreira',
+      type: 'steps',
+      steps: [
+        { text: 'Escolher trilha', dueDate: '2027-02-15' },
+        { text: '   ', dueDate: '2027-03-01' },
+        { text: 'Fazer simulado', dueDate: 'data-invalida' },
+        'Agendar prova',
+      ],
+    });
+
+    const created = usePlannerStore
+      .getState()
+      .goals.find((g) => g.title === 'Certificação cloud')!;
+    expect(created).toBeDefined();
+    expect(created.steps.map((s) => s.text)).toEqual([
+      'Escolher trilha',
+      'Fazer simulado',
+      'Agendar prova',
+    ]);
+    expect(created.steps[0].dueDate).toBe('2027-02-15');
+    expect(created.steps[1].dueDate).toBeUndefined();
+    expect(created.steps[2].dueDate).toBeUndefined();
+  });
+
+  it('enforces max 3 priority tasks per day and supports moveTaskToDate with Undo', () => {
+    const store = usePlannerStore.getState();
+    const dateKey = '2027-03-01';
+    store.addTask({ text: 'T1', date: dateKey });
+    store.addTask({ text: 'T2', date: dateKey });
+    store.addTask({ text: 'T3', date: dateKey });
+    store.addTask({ text: 'T4', date: dateKey });
+
+    const created = usePlannerStore.getState().tasks.filter((t) => t.date === dateKey);
+    expect(created.length).toBe(4);
+
+    store.toggleTaskPriority(created[0].id);
+    store.toggleTaskPriority(created[1].id);
+    store.toggleTaskPriority(created[2].id);
+    store.toggleTaskPriority(created[3].id); // deve ser barrado no limite de 3
+
+    const afterPriority = usePlannerStore.getState().tasks.filter((t) => t.date === dateKey);
+    expect(afterPriority.filter((t) => t.priority).length).toBe(3);
+    expect(afterPriority.find((t) => t.id === created[3].id)?.priority).toBeFalsy();
+
+    store.moveTaskToDate(created[0].id, '2027-03-02');
+    expect(usePlannerStore.getState().tasks.find((t) => t.id === created[0].id)?.date).toBe('2027-03-02');
+    usePlannerStore.getState().toast?.onUndo?.();
+    expect(usePlannerStore.getState().tasks.find((t) => t.id === created[0].id)?.date).toBe(dateKey);
+  });
+
+  it('runs closeDayRitual (moves pending tasks, appends Monthly Review highlight) and undoes cleanly', () => {
+    const store = usePlannerStore.getState();
+    const dateKey = '2027-03-05';
+    store.addTask({ text: 'Pendente hoje', date: dateKey });
+    const pendingTask = usePlannerStore.getState().tasks.find((t) => t.date === dateKey && !t.done)!;
+
+    store.closeDayRitual(dateKey, {
+      highlight: 'Treino consistente logo cedo',
+      mood: 'otimo',
+      energy: 'alta',
+      movePendingToTomorrow: true,
+    });
+
+    const afterClose = usePlannerStore.getState();
+    expect(afterClose.dailyLogs[dateKey]?.dayClosed).toBe(true);
+    expect(afterClose.dailyLogs[dateKey]?.dayHighlight).toBe('Treino consistente logo cedo');
+    expect(afterClose.dailyLogs[dateKey]?.humor).toBe('otimo');
+    expect(afterClose.dailyLogs[dateKey]?.energia).toBe('alta');
+    expect(afterClose.tasks.find((t) => t.id === pendingTask.id)?.date).toBe('2027-03-06');
+    expect(afterClose.reviews['2027-03']?.good).toContain('05/03: Treino consistente logo cedo');
+
+    afterClose.toast?.onUndo?.();
+    const afterUndo = usePlannerStore.getState();
+    expect(afterUndo.tasks.find((t) => t.id === pendingTask.id)?.date).toBe(dateKey);
+    expect(afterUndo.dailyLogs[dateKey]?.dayClosed).toBeFalsy();
+  });
+
+  it('supports setEnergy, toggleMinimalMode, and markSupplementsByShift respecting weekday schedules', () => {
+    const store = usePlannerStore.getState();
+    const mondayKey = '2027-01-04'; // segunda
+    store.setEnergy(mondayKey, 'alta');
+    expect(usePlannerStore.getState().dailyLogs[mondayKey]?.energia).toBe('alta');
+
+    store.toggleMinimalMode(mondayKey, true);
+    expect(usePlannerStore.getState().dailyLogs[mondayKey]?.minimalMode).toBe(true);
+    store.toggleMinimalMode(mondayKey, false);
+    expect(usePlannerStore.getState().dailyLogs[mondayKey]?.minimalMode).toBe(false);
+
+    store.saveSupplementsList([
+      { id: 's_man1', name: 'Creatina', shift: 'manha' },
+      { id: 's_man2', name: 'Vitamina D', shift: 'manha', days: [1, 2, 3, 4, 5] },
+      { id: 's_man_sun', name: 'Dom only', shift: 'manha', days: [0] },
+      { id: 's_noi1', name: 'Magnésio', shift: 'noite' },
+    ]);
+
+    store.markSupplementsByShift(mondayKey, 'manha', true);
+    const map = usePlannerStore.getState().dailyLogs[mondayKey]?.suplementos ?? {};
+    expect(map.s_man1).toBe(true);
+    expect(map.s_man2).toBe(true);
+    expect(map.s_man_sun).toBeUndefined();
+    expect(map.s_noi1).toBeUndefined();
+  });
+
+  it('defaults soundEnabled to true, persists toggle, and hydrates legacy data safely', () => {
+    const store = usePlannerStore.getState();
+    expect(store.settings.soundEnabled).toBe(true);
+
+    store.updateSettings({ soundEnabled: false });
+    expect(usePlannerStore.getState().settings.soundEnabled).toBe(false);
+
+    const legacyPayload = store.getCloudPayload();
+    const withoutSound = {
+      ...legacyPayload,
+      updatedAt: Date.now() + 120_000,
+      settings: {
+        name: legacyPayload.settings.name,
+        style: legacyPayload.settings.style,
+        tone: legacyPayload.settings.tone,
+        autoDark: legacyPayload.settings.autoDark,
+        palette: legacyPayload.settings.palette,
+        lastSync: null,
+      },
+    };
+    const merged = store.mergeRemoteData(withoutSound);
+    expect(merged).toBe(true);
+    expect(usePlannerStore.getState().settings.soundEnabled).toBe(true);
   });
 });

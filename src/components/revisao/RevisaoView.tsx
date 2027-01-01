@@ -7,6 +7,8 @@ import { MONTH_NAMES, MOODS } from '@/utils/constants';
 import { formatMonthKey, toDateKey } from '@/utils/date';
 import { MonthlyNumbersCard } from './MonthlyNumbersCard';
 import { SleepMoodChart, type SleepMoodDayPoint } from './SleepMoodChart';
+import { InsightsCard } from './InsightsCard';
+import { LifeBalanceChart } from './LifeBalanceChart';
 
 const EMPTY_REVIEW: MonthlyReview = {
   good: '',
@@ -242,6 +244,15 @@ export function RevisaoView() {
           />
 
           <SleepMoodChart key={monthKey} month={month} points={chartPoints} />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+        <div className="xl:col-span-7 min-w-0">
+          <InsightsCard />
+        </div>
+        <div className="xl:col-span-5 min-w-0">
+          <LifeBalanceChart />
         </div>
       </div>
     </div>

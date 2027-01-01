@@ -7,6 +7,7 @@ export interface ProgressRingProps {
   strokeWidth?: number;
   accent?: boolean;
   color?: string;
+  innerFill?: string;
   className?: string;
   children?: ReactNode;
 }
@@ -17,11 +18,13 @@ export function ProgressRing({
   strokeWidth = 4,
   accent = false,
   color,
+  innerFill,
   className = '',
   children,
 }: ProgressRingProps) {
   const clamped = Math.max(0, Math.min(1, progress));
   const radius = (size - strokeWidth) / 2;
+  const innerRadius = Math.max(4, radius - strokeWidth / 2 - 2);
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - clamped);
   const center = size / 2;
@@ -33,6 +36,7 @@ export function ProgressRing({
       style={{ width: size, height: size }}
     >
       <svg className="ring-svg" width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+        {innerFill ? <circle cx={center} cy={center} r={innerRadius} fill={innerFill} /> : null}
         <circle
           cx={center}
           cy={center}

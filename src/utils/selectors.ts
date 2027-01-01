@@ -20,7 +20,29 @@ export function getDefaultDailyLog(): DailyLog {
     semAcucar: null,
     leitura: 0,
     humor: null,
+    energia: null,
+    minimalMode: false,
+    dayHighlight: '',
+    dayClosed: false,
   };
+}
+
+export function getEffectiveHabitTarget(habit: HabitConfig, log?: DailyLog): number {
+  const baseTarget = Number(habit.target || 1);
+  if (!log?.minimalMode) return baseTarget;
+  if (habit.type === 'sleep') {
+    return Math.max(5.5, Math.round((baseTarget - 1.5) * 2) / 2);
+  }
+  if (habit.type === 'water') {
+    return Math.max(1, Math.round(baseTarget * 0.6 * 4) / 4);
+  }
+  if (habit.type === 'reading') {
+    return Math.max(1, Math.min(5, Math.ceil(baseTarget * 0.25)));
+  }
+  if (habit.type === 'number') {
+    return Math.max(1, Math.ceil(baseTarget * 0.5));
+  }
+  return baseTarget;
 }
 
 export function normalizeSupplementDays(days?: number[]): number[] | undefined {
@@ -93,7 +115,7 @@ export function isHabitDone(
   if (habit.type === 'workout' || habit.type === 'toggle' || habit.type === 'mood') {
     return Boolean(val);
   }
-  return Number(val || 0) >= Number(habit.target || 1);
+  return Number(val || 0) >= Math.max(0.01, getEffectiveHabitTarget(habit, log));
 }
 
 export function getHabitProgress(
@@ -114,7 +136,7 @@ export function getHabitProgress(
   if (habit.type === 'workout' || habit.type === 'toggle' || habit.type === 'mood') {
     return val ? 1 : 0;
   }
-  return Math.min(1, Math.max(0, Number(val || 0)) / Math.max(0.01, Number(habit.target || 1)));
+  return Math.min(1, Math.max(0, Number(val || 0)) / Math.max(0.01, getEffectiveHabitTarget(habit, log)));
 }
 
 export function countWeeklyWorkouts(
@@ -316,4 +338,79 @@ export function getLast7ReadingDays(
       isSelected: dk === refDateKey,
     };
   });
+}
+
+export interface SleepWeeklyHealth {
+  loggedDays: number;
+  avgHours: number | null;
+  debtHours: number;
+  bedtimeSpreadMins: number | null;
+  regularityLabel: 'Ótima' | 'Boa' | 'Irregular' | null;
+}
+
+export function getSleepWeeklyHealth(
+  dailyLogs: Record<string, DailyLog>,
+  refDateKey: string,
+  sleepTarget: number
+): SleepWeeklyHealth {
+  const refDate = parseDateKey(refDateKey);
+  const safeTarget = Math.max(1, Number(sleepTarget || 8));
+  let loggedDays = 0;
+  let totalHours = 0;
+  let debt = 0;
+  const bedtimes: number[] = [];
+
+  for (let idx = -6; idx <= 0; idx++) {
+    const dk = toDateKey(addDays(refDate, idx));
+    const entry = dailyLogs[dk];
+    const hrs = Number(entry?.sono || 0);
+    if (hrs > 0) {
+      loggedDays += 1;
+      totalHours += hrs;
+      debt += Math.max(0, safeTarget - hrs);
+      if (typeof entry?.sleepStart === 'number') {
+        const normStart = entry.sleepStart < 720 ? entry.sleepStart + 1440 : entry.sleepStart;
+        bedtimes.push(normStart);
+      }
+    }
+  }
+
+  let bedtimeSpreadMins: number | null = null;
+  let regularityLabel: SleepWeeklyHealth['regularityLabel'] = null;
+  if (bedtimes.length >= 2) {
+    const mean = bedtimes.reduce((s, v) => s + v, 0) / bedtimes.length;
+    const mad = bedtimes.reduce((s, v) => s + Math.abs(v - mean), 0) / bedtimes.length;
+    bedtimeSpreadMins = Math.round(mad);
+    regularityLabel =
+      bedtimeSpreadMins <= 30 ? 'Ótima' : bedtimeSpreadMins <= 60 ? 'Boa' : 'Irregular';
+  }
+
+  return {
+    loggedDays,
+    avgHours: loggedDays > 0 ? Math.round((totalHours / loggedDays) * 100) / 100 : null,
+    debtHours: Math.round(debt * 10) / 10,
+    bedtimeSpreadMins,
+    regularityLabel,
+  };
+}
+
+export interface WaterPaceProgress {
+  ratio: number;
+  expectedLiters: (target: number) => number;
+  isEveningCutoff: boolean;
+}
+
+export function getWaterPaceProgress(
+  now: Date = new Date(),
+  wakeHour = 7,
+  stopHour = 21
+): WaterPaceProgress {
+  const currentHours = now.getHours() + now.getMinutes() / 60;
+  const span = Math.max(1, stopHour - wakeHour);
+  const ratio = Math.max(0, Math.min(1, (currentHours - wakeHour) / span));
+  return {
+    ratio,
+    expectedLiters: (target: number) => Math.round(Math.max(0, target) * ratio * 100) / 100,
+    isEveningCutoff: now.getHours() >= stopHour,
+  };
 }

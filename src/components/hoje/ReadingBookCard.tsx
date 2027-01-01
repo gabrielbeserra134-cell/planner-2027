@@ -3,6 +3,7 @@ import { BookOpen } from 'lucide-react';
 import { GlassPanel } from '@/components/ui';
 import type { DailyLog, HabitConfig } from '@/types/planner';
 import { getLast7ReadingDays } from '@/utils/selectors';
+import { CareCardHeader } from './CareCardHeader';
 
 export interface ReadingBookCardProps {
   habit: HabitConfig;
@@ -27,23 +28,22 @@ export function ReadingBookCard({
   const rhythmDots = getLast7ReadingDays(dailyLogs, dateKey, targetPages);
 
   return (
-    <GlassPanel as="article" id="card-leitura" className="p-5 flex flex-col justify-between gap-4">
-      <div className="flex items-center gap-3">
-        <div
-          className="w-9 h-9 rounded-xl glass-sub flex items-center justify-center shrink-0"
-          style={{ color: 'var(--accent-reading)' }}
-        >
-          <BookOpen className="w-4 h-4" aria-hidden="true" />
-        </div>
-        <div className="min-w-0">
-          <h3 className="font-bold text-base leading-tight">Leitura</h3>
-          <p className="text-xs tabular-nums" style={{ color: 'var(--text-subtle)' }}>
-            {left > 0
-              ? `Faltam ${left} ${left === 1 ? 'página' : 'páginas'} de ${targetPages}`
-              : `Meta de ${targetPages} páginas concluída!`}
-          </p>
-        </div>
-      </div>
+    <GlassPanel
+      as="article"
+      id="card-leitura"
+      className="p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4"
+    >
+      <CareCardHeader
+        icon={<BookOpen className="w-5 h-5" aria-hidden="true" />}
+        iconBg="var(--accent-reading)"
+        title="Leitura"
+        subtitle={
+          left > 0
+            ? `Faltam ${left} ${left === 1 ? 'página' : 'páginas'} de ${targetPages}`
+            : `Meta de ${targetPages} páginas concluída!`
+        }
+        done={pages >= targetPages}
+      />
 
       <div className="flex items-center gap-4 py-1">
         {/* Livro aberto SVG + 7 bolinhas de ritmo abaixo */}

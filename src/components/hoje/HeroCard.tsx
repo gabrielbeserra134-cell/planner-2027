@@ -1,4 +1,5 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { type TouchEvent, useEffect, useRef } from 'react';
+import { ChevronLeft, ChevronRight, Feather, MoonStar } from 'lucide-react';
 import { GlassPanel, HabitIcon, ProgressRing } from '@/components/ui';
 import { usePlannerStore } from '@/store/usePlannerStore';
 import type { HabitType } from '@/types/planner';
@@ -10,6 +11,8 @@ import {
   parseDateKey,
   toDateKey,
 } from '@/utils/date';
+import { triggerHaptic } from '@/utils/haptics';
+import { playSoftTone } from '@/utils/sound';
 import {
   formatHabitShortVal,
   getDefaultDailyLog,
@@ -34,25 +37,26 @@ function HeroIllustration() {
   if (isNight) {
     return (
       <svg
-        viewBox="0 0 210 96"
-        className="w-36 sm:w-44 h-auto opacity-90"
+        viewBox="0 0 132 76"
+        className="w-[104px] sm:w-40 h-auto opacity-95"
         fill="none"
         aria-hidden="true"
       >
+        <circle cx="38" cy="24" r="2.6" fill="var(--text-subtle)" />
+        <circle cx="58" cy="14" r="2" fill="var(--accent)" opacity="0.85" />
+        <circle cx="106" cy="26" r="2.4" fill="var(--text-subtle)" />
         <path
-          d="M10 16 Q 65 44 120 18 T 206 24"
-          stroke="var(--text-subtle)"
-          strokeWidth="1.3"
+          d="M74 18a20 20 0 1 0 19 27 15.5 15.5 0 0 1-19-27z"
+          fill="var(--accent)"
         />
-        <circle cx="40" cy="30" r="2.6" fill="var(--accent)" />
-        <circle cx="76" cy="33" r="2.4" fill="var(--text-main)" />
-        <circle cx="110" cy="23" r="2.4" fill="var(--accent)" />
-        <circle cx="150" cy="22" r="2.4" fill="var(--text-main)" />
-        <path
-          d="M140 56a20 20 0 1 0 18-26 15 15 0 0 1-18 26z"
+        <line
+          x1="8"
+          y1="62"
+          x2="124"
+          y2="62"
           stroke="var(--text-main)"
-          strokeWidth="2"
-          fill="var(--glass-strong)"
+          strokeWidth="2.2"
+          strokeLinecap="round"
         />
       </svg>
     );
@@ -60,34 +64,29 @@ function HeroIllustration() {
 
   return (
     <svg
-      viewBox="0 0 210 96"
-      className="w-36 sm:w-44 h-auto opacity-90"
+      viewBox="0 0 132 76"
+      className="w-[104px] sm:w-40 h-auto opacity-95"
       fill="none"
       aria-hidden="true"
     >
-      <circle
-        cx="145"
-        cy="48"
-        r="21"
-        stroke="var(--text-main)"
-        strokeWidth="2"
-        fill="var(--glass-strong)"
-      />
-      <g stroke="var(--accent)" strokeWidth="2" strokeLinecap="round">
-        <line x1="145" y1="14" x2="145" y2="21" />
-        <line x1="145" y1="75" x2="145" y2="82" />
-        <line x1="111" y1="48" x2="118" y2="48" />
-        <line x1="172" y1="48" x2="179" y2="48" />
-        <line x1="121" y1="24" x2="126" y2="29" />
-        <line x1="164" y1="67" x2="169" y2="72" />
-        <line x1="169" y1="24" x2="164" y2="29" />
-        <line x1="126" y1="67" x2="121" y2="72" />
+      <g stroke="var(--ring-track)" strokeWidth="4.5" strokeLinecap="round">
+        <line x1="66" y1="8" x2="66" y2="18" />
+        <line x1="41" y1="15" x2="46" y2="23" />
+        <line x1="91" y1="15" x2="86" y2="23" />
+        <line x1="22" y1="31" x2="31" y2="36" />
+        <line x1="110" y1="31" x2="101" y2="36" />
+        <line x1="14" y1="53" x2="24" y2="53" />
+        <line x1="118" y1="53" x2="108" y2="53" />
       </g>
-      <path
-        d="M90 68h42a10 10 0 0 0 0-20 14 14 0 0 0-27-3 11 11 0 0 0-15 23z"
-        fill="var(--glass-strong)"
-        stroke="var(--text-muted)"
-        strokeWidth="1.5"
+      <path d="M36 62a30 30 0 0 1 60 0z" fill="var(--accent)" />
+      <line
+        x1="8"
+        y1="62"
+        x2="124"
+        y2="62"
+        stroke="var(--text-main)"
+        strokeWidth="2.2"
+        strokeLinecap="round"
       />
     </svg>
   );
@@ -95,12 +94,17 @@ function HeroIllustration() {
 
 export function HeroCard() {
   const userName = usePlannerStore((s) => s.settings.name);
+  const soundEnabled = usePlannerStore((s) => s.settings.soundEnabled !== false);
   const selectedDateKey = usePlannerStore((s) => s.selectedDateKey);
   const habits = usePlannerStore((s) => s.habits);
   const supplements = usePlannerStore((s) => s.supplements);
   const dailyLogs = usePlannerStore((s) => s.dailyLogs);
   const shiftSelectedDate = usePlannerStore((s) => s.shiftSelectedDate);
   const goToToday = usePlannerStore((s) => s.goToToday);
+  const toggleMinimalMode = usePlannerStore((s) => s.toggleMinimalMode);
+  const setCloseDayOpen = usePlannerStore((s) => s.setCloseDayOpen);
+
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const todayKey = toDateKey(new Date());
   const isToday = selectedDateKey === todayKey;
@@ -113,15 +117,63 @@ export function HeroCard() {
     ? { ...getDefaultDailyLog(), ...dailyLogs[selectedDateKey] }
     : getDefaultDailyLog();
   const doneCount = activeHabits.filter((h) => isHabitDone(h, log, supplements, selectedDateKey)).length;
+  const isAllDone = activeHabits.length > 0 && doneCount === activeHabits.length;
+  const highlightText = log.dayHighlight?.trim() ?? '';
+
+  const prevAllDoneRef = useRef<{ dateKey: string; allDone: boolean }>({
+    dateKey: selectedDateKey,
+    allDone: isAllDone,
+  });
+
+  useEffect(() => {
+    const prev = prevAllDoneRef.current;
+    if (prev.dateKey !== selectedDateKey) {
+      prevAllDoneRef.current = { dateKey: selectedDateKey, allDone: isAllDone };
+      return;
+    }
+    if (!prev.allDone && isAllDone) {
+      triggerHaptic('celebrate');
+      playSoftTone('celebrate', soundEnabled);
+    }
+    prevAllDoneRef.current = { dateKey: selectedDateKey, allDone: isAllDone };
+  }, [selectedDateKey, isAllDone, soundEnabled]);
+
+  const handleTouchStart = (e: TouchEvent<HTMLElement>) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleTouchEnd = (e: TouchEvent<HTMLElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) > 55 && Math.abs(dy) < 40) {
+      shiftSelectedDate(dx < 0 ? 1 : -1);
+    }
+  };
 
   const handleScrollToCard = (habitId: string) => {
     const el = document.getElementById(`card-${habitId}`);
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
+  const currentMonth = selectedDate.getMonth();
+
   return (
-    <GlassPanel as="section" className="p-5 sm:p-7 flex flex-col justify-between gap-5 h-full">
-      <div className="flex flex-col gap-5">
+    <GlassPanel
+      as="section"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      className={`p-4 sm:p-6 flex flex-col justify-between gap-4 sm:gap-5 h-full ${
+        isAllDone ? 'hero-celebrate' : ''
+      }`.trim()}
+    >
+      <div className="flex flex-col gap-3.5 sm:gap-5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div
             className="flex items-center gap-1.5 text-xs font-medium min-w-0"
@@ -146,20 +198,74 @@ export function HeroCard() {
             </button>
           </div>
 
-          {!isToday ? (
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {!isToday ? (
+              <button
+                type="button"
+                onClick={goToToday}
+                className="px-3 py-1 rounded-full text-[11px] font-semibold glass-sub hover:brightness-110 transition cursor-pointer shrink-0"
+              >
+                Voltar para hoje
+              </button>
+            ) : null}
+
             <button
               type="button"
-              onClick={goToToday}
-              className="px-3 py-1 rounded-full text-[11px] font-semibold glass-sub hover:brightness-110 transition cursor-pointer shrink-0"
+              onClick={() => {
+                toggleMinimalMode(selectedDateKey);
+                triggerHaptic('tap');
+              }}
+              aria-pressed={Boolean(log.minimalMode)}
+              className="px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer shrink-0 hover:brightness-110"
+              style={
+                log.minimalMode
+                  ? {
+                      background: 'var(--accent)',
+                      color: 'var(--accent-ink)',
+                      border: '1px solid var(--accent)',
+                    }
+                  : {
+                      background: 'var(--sub-bg)',
+                      color: 'var(--text-main)',
+                      border: '1px solid var(--glass-border)',
+                    }
+              }
             >
-              Voltar para hoje
+              <Feather className="w-3 h-3" aria-hidden="true" />
+              <span>Dia leve</span>
             </button>
-          ) : null}
+
+            <button
+              type="button"
+              onClick={() => setCloseDayOpen(true)}
+              className="px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer shrink-0 hover:brightness-110"
+              style={
+                log.dayClosed
+                  ? {
+                      background: 'color-mix(in srgb, var(--accent) 16%, transparent)',
+                      color: 'var(--text-main)',
+                      border: '1px solid color-mix(in srgb, var(--accent) 55%, transparent)',
+                    }
+                  : {
+                      background: 'var(--sub-bg)',
+                      color: 'var(--text-main)',
+                      border: '1px solid var(--glass-border)',
+                    }
+              }
+            >
+              <MoonStar
+                className="w-3 h-3"
+                style={log.dayClosed ? { color: 'var(--accent)' } : undefined}
+                aria-hidden="true"
+              />
+              <span>{log.dayClosed ? '✓ Fechado' : 'Fechar dia'}</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-3xl sm:text-4xl xl:text-[2.75rem] font-extrabold tracking-tight leading-[1.06] break-words">
+            <h1 className="text-[28px] sm:text-4xl xl:text-[2.65rem] font-extrabold tracking-tight leading-[1.06] break-words">
               {isToday ? (
                 <>
                   {getGreeting()},
@@ -174,15 +280,24 @@ export function HeroCard() {
                 </>
               )}
             </h1>
-            <p className="mt-2.5 text-sm" style={{ color: 'var(--text-muted)' }}>
+            <p className="mt-2 text-xs sm:text-sm" style={{ color: 'var(--text-muted)' }}>
               <strong className="tabular-nums">
                 {doneCount} de {activeHabits.length}
               </strong>{' '}
               cuidados do dia {doneCount === 1 ? 'já foi feito' : 'já foram feitos'}.
             </p>
+            {highlightText ? (
+              <p
+                className="mt-1 text-xs truncate max-w-full"
+                style={{ color: 'var(--text-subtle)' }}
+                title={highlightText}
+              >
+                ✦ {highlightText}
+              </p>
+            ) : null}
           </div>
 
-          <div className="hidden sm:block shrink-0">
+          <div className="shrink-0">
             <HeroIllustration />
           </div>
         </div>
@@ -190,7 +305,7 @@ export function HeroCard() {
 
       {activeHabits.length > 0 ? (
         <div
-          className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto max-w-full pb-1 pt-3 border-t"
+          className="flex flex-wrap justify-center gap-x-1.5 gap-y-2.5 sm:gap-x-2 pt-3 border-t"
           style={{ borderColor: 'var(--glass-border)' }}
         >
           {activeHabits.map((h) => {
@@ -205,25 +320,33 @@ export function HeroCard() {
                 type="button"
                 onClick={() => handleScrollToCard(h.id)}
                 title={`Ir para ${h.name}`}
-                className="habit-ring-btn shrink-0 bg-transparent border-0 text-inherit"
+                className="habit-ring-btn w-[74px] sm:w-[80px] sm:px-1.5 sm:py-2 bg-transparent border-0 text-inherit"
               >
                 <ProgressRing
                   progress={prog}
                   size={48}
-                  strokeWidth={3.8}
+                  strokeWidth={4.8}
                   color={done || prog > 0 ? ringColor : 'var(--ring-fill)'}
+                  innerFill={done ? ringColor : undefined}
                 >
                   <HabitIcon
                     name={h.icon}
                     className="w-4 h-4"
-                    style={{ color: done ? ringColor : 'var(--text-main)' }}
+                    style={{ color: done ? 'var(--accent-ink)' : 'var(--text-main)' }}
                   />
                 </ProgressRing>
-                <span className="text-[11px] font-semibold leading-tight max-w-[74px] truncate">
-                  {h.name}
+                <span className="text-[11px] font-semibold leading-tight text-center w-full break-words">
+                  {h.id === 'suplementos' ? (
+                    <>
+                      <span className="sm:hidden">Suplem.</span>
+                      <span className="hidden sm:inline">{h.name}</span>
+                    </>
+                  ) : (
+                    h.name
+                  )}
                 </span>
                 <span
-                  className="text-[10px] leading-tight tabular-nums max-w-[74px] truncate"
+                  className="text-[10px] leading-tight tabular-nums text-center w-full truncate"
                   style={{ color: 'var(--text-subtle)' }}
                 >
                   {shortVal}
@@ -253,7 +376,7 @@ export function HeroCard() {
         </div>
         <div className="grid grid-cols-12 text-center">
           {MONTH_SHORT.map((monthLabel, idx) => {
-            const isCurrentMonth = idx === selectedDate.getMonth();
+            const isCurrentMonth = idx === currentMonth;
             return (
               <span
                 key={monthLabel}

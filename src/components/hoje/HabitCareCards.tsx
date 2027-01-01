@@ -1,9 +1,12 @@
-import { Flag, Smile, Sparkles } from 'lucide-react';
+import { BatteryLow, Flag, Flame, Smile, Sparkles, Zap } from 'lucide-react';
 import { CheckCircle, GlassPanel } from '@/components/ui';
 import { usePlannerStore } from '@/store/usePlannerStore';
-import type { DailyLog, GoalItem, HabitConfig, MoodId } from '@/types/planner';
-import { MOODS } from '@/utils/constants';
+import type { DailyLog, EnergyLevel, GoalItem, HabitConfig, MoodId } from '@/types/planner';
+import { MOODS, WEEKDAY_LETTER } from '@/utils/constants';
+import { addDays, getStartOfWeek, parseDateKey, toDateKey } from '@/utils/date';
+import { triggerHaptic } from '@/utils/haptics';
 import { getDefaultDailyLog, isHabitDone } from '@/utils/selectors';
+import { CareCardHeader } from './CareCardHeader';
 import { NoSugarCard } from './NoSugarCard';
 import { ReadingBookCard } from './ReadingBookCard';
 import { SleepClockCard } from './SleepClockCard';
@@ -11,29 +14,55 @@ import { SupplementsCard } from './SupplementsCard';
 import { WaterGlassCard } from './WaterGlassCard';
 import { WorkoutBarbellCard } from './WorkoutBarbellCard';
 
+const MOOD_BAR_HEIGHTS: Record<number, number> = {
+  1: 12,
+  2: 18,
+  3: 24,
+  4: 32,
+  5: 40,
+};
+
+function getMoodBarColor(score: number): string {
+  if (score >= 4) return 'var(--accent-mood)';
+  if (score === 3) return 'color-mix(in srgb, var(--accent-mood) 60%, var(--accent-sleep))';
+  return 'var(--accent-sleep)';
+}
+
+const ENERGY_OPTIONS: ReadonlyArray<{
+  id: EnergyLevel;
+  label: string;
+  icon: typeof BatteryLow;
+}> = [
+  { id: 'baixa', label: 'Baixa', icon: BatteryLow },
+  { id: 'media', label: 'Média', icon: Zap },
+  { id: 'alta', label: 'Alta', icon: Flame },
+];
+
 interface MoodCardProps {
   log: DailyLog;
   dateKey: string;
+  dailyLogs: Record<string, DailyLog>;
   onSelectMood: (dateKey: string, mood: MoodId | null) => void;
+  onSelectEnergy: (dateKey: string, energy: EnergyLevel | null) => void;
 }
 
-function MoodCard({ log, dateKey, onSelectMood }: MoodCardProps) {
+function MoodCard({ log, dateKey, dailyLogs, onSelectMood, onSelectEnergy }: MoodCardProps) {
+  const selectedMood = MOODS.find((m) => m.id === log.humor);
+  const wkStart = getStartOfWeek(parseDateKey(dateKey));
+
   return (
-    <GlassPanel as="article" id="card-humor" className="p-5 flex flex-col justify-between gap-4">
-      <div className="flex items-center gap-3">
-        <div
-          className="w-9 h-9 rounded-xl glass-sub flex items-center justify-center shrink-0"
-          style={{ color: 'var(--accent-mood)' }}
-        >
-          <Smile className="w-4 h-4" aria-hidden="true" />
-        </div>
-        <div className="min-w-0">
-          <h3 className="font-bold text-base leading-tight">Humor</h3>
-          <p className="text-xs" style={{ color: 'var(--text-subtle)' }}>
-            Como você está hoje?
-          </p>
-        </div>
-      </div>
+    <GlassPanel
+      as="article"
+      id="card-humor"
+      className="p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4"
+    >
+      <CareCardHeader
+        icon={<Smile className="w-5 h-5" aria-hidden="true" />}
+        iconBg="var(--accent-mood)"
+        title="Humor"
+        subtitle={selectedMood ? `Hoje: ${selectedMood.label}` : 'Como foi até agora?'}
+        done={Boolean(log.humor)}
+      />
 
       <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Humor do dia">
         {MOODS.map((mood) => {
@@ -45,24 +74,127 @@ function MoodCard({ log, dateKey, onSelectMood }: MoodCardProps) {
               role="radio"
               aria-checked={selected}
               onClick={() => onSelectMood(dateKey, selected ? null : mood.id)}
-              className={`flex flex-col items-center gap-1 py-2.5 px-1 rounded-xl transition cursor-pointer ${
-                selected ? 'scale-[1.03]' : 'glass-sub hover:brightness-110'
-              }`}
-              style={
-                selected
-                  ? {
-                      background: 'var(--accent-mood)',
-                      color: 'var(--accent-ink)',
-                      boxShadow: '0 0 0 2px var(--focus-ring)',
-                    }
-                  : undefined
-              }
+              className="flex flex-col items-center gap-1.5 py-1 transition cursor-pointer bg-transparent border-0 text-inherit active:scale-[0.96]"
             >
-              <span className="text-lg leading-none" aria-hidden="true">
-                {mood.emoji}
+              <span
+                className="w-11 h-11 rounded-full flex items-center justify-center transition-all"
+                style={
+                  selected
+                    ? {
+                        background: 'var(--accent-mood)',
+                        color: 'var(--accent-ink)',
+                        boxShadow: '0 0 0 2px var(--focus-ring)',
+                      }
+                    : {
+                        background: 'var(--ring-track)',
+                        color: 'var(--text-main)',
+                      }
+                }
+              >
+                <span className="text-xl leading-none" aria-hidden="true">
+                  {mood.emoji}
+                </span>
               </span>
-              <span className="text-[10px] font-semibold truncate max-w-full">{mood.label}</span>
+              <span
+                className="text-[11px] font-semibold truncate max-w-full"
+                style={{ color: selected ? 'var(--text-main)' : 'var(--text-muted)' }}
+              >
+                {mood.label}
+              </span>
             </button>
+          );
+        })}
+      </div>
+
+      <div
+        className="pt-3 border-t flex flex-col gap-2"
+        style={{ borderColor: 'var(--glass-border)' }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold" style={{ color: 'var(--text-subtle)' }}>
+            Energia física
+          </span>
+          {log.energia ? (
+            <span className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
+              {ENERGY_OPTIONS.find((opt) => opt.id === log.energia)?.label}
+            </span>
+          ) : null}
+        </div>
+        <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Energia física do dia">
+          {ENERGY_OPTIONS.map(({ id, label, icon: Icon }) => {
+            const active = log.energia === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => {
+                  triggerHaptic('tap');
+                  onSelectEnergy(dateKey, active ? null : id);
+                }}
+                className="px-2 py-1.5 rounded-full border text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition cursor-pointer hover:brightness-105 active:scale-[0.97]"
+                style={
+                  active
+                    ? {
+                        background: 'var(--accent-mood)',
+                        borderColor: 'var(--accent-mood)',
+                        color: 'var(--accent-ink)',
+                      }
+                    : {
+                        background: 'var(--sub-bg)',
+                        borderColor: 'var(--glass-border)',
+                        color: 'var(--text-main)',
+                      }
+                }
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div
+        className="pt-3.5 border-t grid grid-cols-7 gap-2"
+        style={{ borderColor: 'var(--glass-border)' }}
+        aria-label="Evolução do humor na semana"
+      >
+        {WEEKDAY_LETTER.map((letter, idx) => {
+          const dk = toDateKey(addDays(wkStart, idx));
+          const dayMoodId = dailyLogs[dk]?.humor;
+          const dayMood = dayMoodId ? MOODS.find((m) => m.id === dayMoodId) : undefined;
+          const isSelected = dk === dateKey;
+
+          return (
+            <div key={dk} className="flex flex-col items-center gap-1.5">
+              <div className="h-11 w-full flex items-end justify-center">
+                {dayMood ? (
+                  <span
+                    title={`${dk}: ${dayMood.label}`}
+                    className="w-full max-w-[28px] rounded-md transition-all duration-300"
+                    style={{
+                      height: `${MOOD_BAR_HEIGHTS[dayMood.score] ?? 20}px`,
+                      background: getMoodBarColor(dayMood.score),
+                      boxShadow: isSelected ? '0 0 0 1.5px var(--focus-ring)' : undefined,
+                    }}
+                  />
+                ) : (
+                  <span
+                    title={`${dk}: sem registro`}
+                    className="w-full max-w-[26px] h-[3px] rounded-full"
+                    style={{ background: 'var(--ring-track)' }}
+                  />
+                )}
+              </div>
+              <span
+                className="text-[11px] font-bold leading-none"
+                style={{ color: isSelected ? 'var(--text-main)' : 'var(--text-subtle)' }}
+              >
+                {letter}
+              </span>
+            </div>
           );
         })}
       </div>
@@ -95,7 +227,7 @@ function NextStepsCard({ goals, onCompleteStep }: NextStepsCardProps) {
   const visibleSteps = nextSteps.slice(0, 3);
 
   return (
-    <GlassPanel as="article" className="p-5 flex flex-col gap-3">
+    <GlassPanel as="article" className="p-4 sm:p-5 flex flex-col gap-3">
       <div className="flex items-center gap-3">
         <div
           className="w-9 h-9 rounded-xl glass-sub flex items-center justify-center shrink-0"
@@ -126,7 +258,9 @@ function NextStepsCard({ goals, onCompleteStep }: NextStepsCardProps) {
                 className="mt-0.5"
               />
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium truncate">{item.text}</div>
+                <div className="text-xs font-medium whitespace-normal break-words leading-snug">
+                  {item.text}
+                </div>
                 <div className="text-[10px] truncate" style={{ color: 'var(--text-subtle)' }}>
                   {item.goalTitle}
                 </div>
@@ -161,7 +295,7 @@ function ExtraHabitsCard({
   if (!extraHabits.length) return null;
 
   return (
-    <GlassPanel as="article" className="p-5 flex flex-col gap-3">
+    <GlassPanel as="article" className="p-4 sm:p-5 flex flex-col gap-3">
       <div className="flex items-center gap-3">
         <div
           className="w-9 h-9 rounded-xl glass-sub flex items-center justify-center shrink-0"
@@ -235,14 +369,16 @@ export function HabitCareCards() {
   const dailyLogs = usePlannerStore((s) => s.dailyLogs);
   const goals = usePlannerStore((s) => s.goals);
 
-  const adjustSleep = usePlannerStore((s) => s.adjustSleep);
+  const setSleepTimes = usePlannerStore((s) => s.setSleepTimes);
   const addWater = usePlannerStore((s) => s.addWater);
   const setWaterLiters = usePlannerStore((s) => s.setWaterLiters);
   const toggleWorkout = usePlannerStore((s) => s.toggleWorkout);
   const toggleSupplementForDay = usePlannerStore((s) => s.toggleSupplementForDay);
+  const markSupplementsByShift = usePlannerStore((s) => s.markSupplementsByShift);
   const toggleNoSugarOk = usePlannerStore((s) => s.toggleNoSugarOk);
   const markNoSugarBroke = usePlannerStore((s) => s.markNoSugarBroke);
   const setMood = usePlannerStore((s) => s.setMood);
+  const setEnergy = usePlannerStore((s) => s.setEnergy);
   const addReading = usePlannerStore((s) => s.addReading);
   const toggleGoalStep = usePlannerStore((s) => s.toggleGoalStep);
   const toggleCustomHabit = usePlannerStore((s) => s.toggleCustomHabit);
@@ -268,17 +404,43 @@ export function HabitCareCards() {
     showToast('Passo concluído!');
   };
 
+  const handleToggleWorkout = (dateKey: string) => {
+    triggerHaptic('tap');
+    toggleWorkout(dateKey);
+  };
+
+  const handleAddReading = (dateKey: string, deltaPages: number) => {
+    triggerHaptic('tap');
+    addReading(dateKey, deltaPages);
+  };
+
+  const handleSetMood = (dateKey: string, mood: MoodId | null) => {
+    triggerHaptic('tap');
+    setMood(dateKey, mood);
+  };
+
+  const handleToggleNoSugarOk = (dateKey: string) => {
+    triggerHaptic('tap');
+    toggleNoSugarOk(dateKey);
+  };
+
+  const handleToggleCustomHabit = (dateKey: string, habitId: string) => {
+    triggerHaptic('tap');
+    toggleCustomHabit(dateKey, habitId);
+  };
+
   return (
     <section
       aria-label="Cuidados do dia"
-      className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5"
+      className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-5"
     >
       {sonoHabit ? (
         <SleepClockCard
           habit={sonoHabit}
           log={log}
           dateKey={selectedDateKey}
-          onAdjustSleep={adjustSleep}
+          dailyLogs={dailyLogs}
+          onSetSleepTimes={setSleepTimes}
         />
       ) : null}
 
@@ -298,7 +460,7 @@ export function HabitCareCards() {
           log={log}
           dateKey={selectedDateKey}
           dailyLogs={dailyLogs}
-          onToggleWorkout={toggleWorkout}
+          onToggleWorkout={handleToggleWorkout}
         />
       ) : null}
 
@@ -308,6 +470,7 @@ export function HabitCareCards() {
           log={log}
           dateKey={selectedDateKey}
           onToggleSupplement={toggleSupplementForDay}
+          onMarkShift={markSupplementsByShift}
         />
       ) : null}
 
@@ -316,13 +479,19 @@ export function HabitCareCards() {
           dailyLogs={dailyLogs}
           dateKey={selectedDateKey}
           storedBestRecord={noSugarBestRecord}
-          onToggleOk={toggleNoSugarOk}
+          onToggleOk={handleToggleNoSugarOk}
           onMarkBroke={markNoSugarBroke}
         />
       ) : null}
 
       {humorHabit ? (
-        <MoodCard log={log} dateKey={selectedDateKey} onSelectMood={setMood} />
+        <MoodCard
+          log={log}
+          dateKey={selectedDateKey}
+          dailyLogs={dailyLogs}
+          onSelectMood={handleSetMood}
+          onSelectEnergy={setEnergy}
+        />
       ) : null}
 
       {leituraHabit ? (
@@ -331,7 +500,7 @@ export function HabitCareCards() {
           log={log}
           dateKey={selectedDateKey}
           dailyLogs={dailyLogs}
-          onAddReading={addReading}
+          onAddReading={handleAddReading}
         />
       ) : null}
 
@@ -341,7 +510,7 @@ export function HabitCareCards() {
         extraHabits={extraHabits}
         log={log}
         dateKey={selectedDateKey}
-        onToggleExtra={toggleCustomHabit}
+        onToggleExtra={handleToggleCustomHabit}
         onAdjustExtraNumber={adjustCustomHabitNumber}
       />
     </section>

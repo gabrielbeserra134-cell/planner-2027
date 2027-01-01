@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { CheckCircle, GlassPanel } from '@/components/ui';
 import { usePlannerStore } from '@/store/usePlannerStore';
 import { MONTH_SHORT, MOODS, WEEKDAY_SHORT } from '@/utils/constants';
@@ -24,6 +24,7 @@ export function SemanaView() {
   const shiftWeekOffset = usePlannerStore((s) => s.shiftWeekOffset);
   const setWeekOffset = usePlannerStore((s) => s.setWeekOffset);
   const toggleTask = usePlannerStore((s) => s.toggleTask);
+  const moveTaskToDate = usePlannerStore((s) => s.moveTaskToDate);
   const deleteTask = usePlannerStore((s) => s.deleteTask);
 
   const todayKey = toDateKey(new Date());
@@ -239,16 +240,31 @@ export function SemanaView() {
                         {task.text}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => deleteTask(task.id)}
-                        aria-label={`Remover tarefa ${task.text}`}
-                        title="Remover tarefa"
-                        className="opacity-55 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 p-1 -mr-1 rounded-lg transition hover:brightness-125 cursor-pointer flex-shrink-0"
-                        style={{ color: 'var(--text-subtle)' }}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
+                      <div className="flex items-center gap-0.5 flex-shrink-0 -mr-1">
+                        {!task.done ? (
+                          <button
+                            type="button"
+                            onClick={() => moveTaskToDate(task.id, toDateKey(addDays(day, 1)))}
+                            aria-label={`Mover tarefa ${task.text} para o próximo dia`}
+                            title="Mover para o próximo dia"
+                            className="opacity-55 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded-lg transition hover:brightness-125 cursor-pointer flex-shrink-0"
+                            style={{ color: 'var(--text-subtle)' }}
+                          >
+                            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        ) : null}
+
+                        <button
+                          type="button"
+                          onClick={() => deleteTask(task.id)}
+                          aria-label={`Remover tarefa ${task.text}`}
+                          title="Remover tarefa"
+                          className="opacity-55 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded-lg transition hover:brightness-125 cursor-pointer flex-shrink-0"
+                          style={{ color: 'var(--text-subtle)' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
                   ))
                 ) : (

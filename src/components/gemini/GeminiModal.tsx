@@ -12,6 +12,14 @@ import { usePlannerStore } from '@/store/usePlannerStore';
 
 const QUICK_CHIPS: ReadonlyArray<{ label: string; command: string }> = [
   {
+    label: 'Briefing da manhã',
+    command: 'Me dê meu briefing da manhã com foco no que importa hoje',
+  },
+  {
+    label: 'Analisar padrões',
+    command: 'Analise meus padrões de sono, humor, energia e hábitos',
+  },
+  {
     label: 'Creatina, ômega e água',
     command: 'Bom dia, Gemini! Tomei minha creatina e meu ômega e bebi um copo de água',
   },
@@ -35,7 +43,9 @@ const QUICK_CHIPS: ReadonlyArray<{ label: string; command: string }> = [
 export function GeminiModal() {
   const open = usePlannerStore((s) => s.isGeminiModalOpen);
   const autoStartVoice = usePlannerStore((s) => s.geminiAutoStartVoice);
+  const pendingGeminiPrompt = usePlannerStore((s) => s.pendingGeminiPrompt);
   const setOpen = usePlannerStore((s) => s.setGeminiModalOpen);
+  const clearPendingGeminiPrompt = usePlannerStore((s) => s.clearPendingGeminiPrompt);
   const geminiApiKey = usePlannerStore((s) => s.integrations.geminiApiKey);
   const geminiModel = usePlannerStore((s) => s.integrations.geminiModel);
 
@@ -145,6 +155,14 @@ export function GeminiModal() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, autoStartVoice]);
+
+  useEffect(() => {
+    if (open && pendingGeminiPrompt) {
+      const promptToRun = pendingGeminiPrompt;
+      clearPendingGeminiPrompt();
+      void submitCommand(promptToRun);
+    }
+  }, [open, pendingGeminiPrompt, clearPendingGeminiPrompt, submitCommand]);
 
   const handleChipClick = (command: string) => {
     voice.clearError();

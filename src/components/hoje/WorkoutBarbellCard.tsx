@@ -4,6 +4,7 @@ import type { DailyLog, HabitConfig } from '@/types/planner';
 import { WEEKDAY_LETTER } from '@/utils/constants';
 import { addDays, getStartOfWeek, parseDateKey, toDateKey } from '@/utils/date';
 import { countWeeklyWorkouts } from '@/utils/selectors';
+import { CareCardHeader } from './CareCardHeader';
 
 export interface WorkoutBarbellCardProps {
   habit: HabitConfig;
@@ -42,21 +43,18 @@ export function WorkoutBarbellCard({
   ];
 
   return (
-    <GlassPanel as="article" id="card-treino" className="p-5 flex flex-col justify-between gap-4">
-      <div className="flex items-center gap-3">
-        <div
-          className="w-9 h-9 rounded-xl glass-sub flex items-center justify-center shrink-0"
-          style={{ color: 'var(--accent-workout)' }}
-        >
-          <Dumbbell className="w-4 h-4" aria-hidden="true" />
-        </div>
-        <div className="min-w-0">
-          <h3 className="font-bold text-base leading-tight">Treino</h3>
-          <p className="text-xs tabular-nums" style={{ color: 'var(--text-subtle)' }}>
-            Meta de {wkTarget}x na semana
-          </p>
-        </div>
-      </div>
+    <GlassPanel
+      as="article"
+      id="card-treino"
+      className="p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4"
+    >
+      <CareCardHeader
+        icon={<Dumbbell className="w-5 h-5" aria-hidden="true" />}
+        iconBg="var(--accent-workout)"
+        title="Treino"
+        subtitle={`Meta de ${wkTarget}x na semana`}
+        done={Boolean(log.treino)}
+      />
 
       {/* Haltere estilizado com anilhas progressivas + contador central */}
       <div className="flex flex-col items-center gap-1 py-0.5">

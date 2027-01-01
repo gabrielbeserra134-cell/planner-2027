@@ -3,7 +3,7 @@ import { AjustesView } from '@/components/ajustes';
 import { CustomScreenView } from '@/components/custom';
 import { GeminiModal } from '@/components/gemini';
 import { HojeView } from '@/components/hoje';
-import { BottomNav, MobileHeader, Sidebar, Toast } from '@/components/layout';
+import { BottomNav, FloatingMicButton, MobileHeader, Sidebar, Toast } from '@/components/layout';
 import { MesView } from '@/components/mes';
 import { MetasView } from '@/components/metas';
 import { RevisaoView } from '@/components/revisao';
@@ -28,10 +28,10 @@ export function App() {
 
   return (
     <>
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-5 py-4 lg:py-6 flex gap-5 min-h-screen">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-5 py-3 sm:py-4 lg:py-6 flex gap-4 sm:gap-5 min-h-screen">
         <Sidebar />
 
-        <main className="flex-1 min-w-0 flex flex-col gap-5 pb-[98px] lg:pb-0">
+        <main className="flex-1 min-w-0 flex flex-col gap-3.5 sm:gap-5 pb-[92px] lg:pb-0">
           <MobileHeader />
 
           {activeTab === 'hoje' && <HojeView />}
@@ -46,6 +46,7 @@ export function App() {
       </div>
 
       <BottomNav />
+      <FloatingMicButton />
       <GeminiModal />
       <Toast />
     </>

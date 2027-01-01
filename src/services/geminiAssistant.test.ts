@@ -3,9 +3,11 @@ import { usePlannerStore } from '@/store/usePlannerStore';
 import { parseDateKey } from '@/utils/date';
 import { countWeeklyWorkouts, getDayRatio } from '@/utils/selectors';
 import {
+  analyzeEveningJournalLocal,
   executeStructuredActions,
   handleLocalCommand,
   runGeminiRequest,
+  summarizeEveningVoiceEntry,
 } from './geminiAssistant';
 
 const memoryStorage = new Map<string, string>();
@@ -664,5 +666,151 @@ describe('geminiAssistant PT-BR local commands & store sync', () => {
       'Estudar as aulas do curso',
     ]);
     expect(state.tasks.length).toBe(beforeTasks);
+  });
+
+  it('updates goal target and title via update_goal structured action', () => {
+    const booksGoal = usePlannerStore
+      .getState()
+      .goals.find((g) => g.title === 'Ler 12 livros em 2027')!;
+
+    const summary = executeStructuredActions([
+      {
+        type: 'update_goal',
+        goalId: booksGoal.id,
+        title: 'Ler 15 livros em 2027',
+        target: 15,
+      },
+    ]);
+
+    expect(summary).toHaveLength(1);
+    const updated = usePlannerStore.getState().goals.find((g) => g.id === booksGoal.id)!;
+    expect(updated.title).toBe('Ler 15 livros em 2027');
+    expect(updated.target).toBe(15);
+  });
+
+  it('parses exact bedtime and wake-up times for "Fui dormir meia-noite e acordei 6:30"', () => {
+    const beforeTasks = usePlannerStore.getState().tasks.length;
+    const res = handleLocalCommand(
+      'Ajuste o horário que eu fui dormir: fui dormir meia-noite e acordei 6:30'
+    );
+
+    expect(res.reply).toContain('00:00');
+    expect(res.reply).toContain('06:30');
+    expect(res.reply).toContain('6h30');
+    const state = usePlannerStore.getState();
+    expect(state.dailyLogs[TEST_DATE]?.sleepStart).toBe(0);
+    expect(state.dailyLogs[TEST_DATE]?.sleepWake).toBe(390);
+    expect(state.dailyLogs[TEST_DATE]?.sono).toBe(6.5);
+    expect(state.tasks.length).toBe(beforeTasks);
+
+    const summary = executeStructuredActions([
+      { type: 'set_sleep', startTime: '23:30', wakeTime: '07:00' },
+    ]);
+    expect(summary).toEqual(['Sono registrado: 23:30 às 07:00 (7h30)']);
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.sleepStart).toBe(1410);
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.sleepWake).toBe(420);
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.sono).toBe(7.5);
+  });
+
+  it('handles morning briefing, pattern analysis, energy, minimalMode, shift supplements and move-to-tomorrow', () => {
+    const store = usePlannerStore.getState();
+    store.addTask({ text: 'Preparar proposta', date: TEST_DATE, time: '10:00' });
+    const propTask = usePlannerStore.getState().tasks.find((t) => t.text === 'Preparar proposta')!;
+    store.toggleTaskPriority(propTask.id, true);
+
+    store.saveSupplementsList([
+      { id: 'sup_m1', name: 'Creatina', shift: 'manha' },
+      { id: 'sup_m2', name: 'Ômega 3', shift: 'manha' },
+      { id: 'sup_n1', name: 'Magnésio', shift: 'noite' },
+    ]);
+
+    const briefingRes = handleLocalCommand('Me dê meu briefing da manhã');
+    expect(briefingRes.reply).toContain('Preparar proposta');
+    expect(briefingRes.actions).toEqual([]);
+
+    const insightsRes = handleLocalCommand('Analise meus padrões de sono, humor e hábitos');
+    expect(insightsRes.reply).toContain('Padrões detectados');
+    expect(insightsRes.actions).toEqual([]);
+
+    const energyRes = handleLocalCommand('Estou com energia baixa hoje');
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.energia).toBe('baixa');
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.humor).toBeNull();
+    expect(energyRes.actions.length).toBeGreaterThan(0);
+
+    handleLocalCommand('Ativar dia leve');
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.minimalMode).toBe(true);
+
+    handleLocalCommand('Tomei os suplementos da manhã');
+    const supMap = usePlannerStore.getState().dailyLogs[TEST_DATE]?.suplementos ?? {};
+    expect(supMap.sup_m1).toBe(true);
+    expect(supMap.sup_m2).toBe(true);
+    expect(supMap.sup_n1).toBeUndefined();
+
+    handleLocalCommand('Passar preparar proposta para amanhã');
+    const moved = usePlannerStore.getState().tasks.find((t) => t.id === propTask.id)!;
+    expect(moved.date).not.toBe(TEST_DATE);
+
+    const structSummary = executeStructuredActions([
+      { type: 'set_energy', energy: 'alta' },
+      { type: 'toggle_minimal_mode', enabled: false },
+      { type: 'mark_supplement_shift', shift: 'noite', done: true },
+    ]);
+    expect(structSummary.length).toBe(3);
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.energia).toBe('alta');
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.minimalMode).toBe(false);
+    expect(usePlannerStore.getState().dailyLogs[TEST_DATE]?.suplementos?.sup_n1).toBe(true);
+  });
+
+  it('summarizes evening voice journal locally and via mocked Gemini API', async () => {
+    const local = analyzeEveningJournalLocal(
+      'Olha, hoje foi um dia produtivo e treinei bem, mas terminei cansado'
+    );
+    expect(local.usedApi).toBe(false);
+    expect(local.highlight).toContain('Hoje foi um dia produtivo');
+    expect(local.mood).toBe('bem');
+    expect(local.energy).toBe('baixa');
+
+    // Sem chave: fallback local imediato
+    const offline = await summarizeEveningVoiceEntry('Dia ótimo com muita energia no treino');
+    expect(offline.usedApi).toBe(false);
+    expect(offline.mood).toBe('otimo');
+    expect(offline.energy).toBe('alta');
+
+    // Com chave: usa resposta JSON do Gemini
+    usePlannerStore.getState().updateIntegrations({
+      geminiApiKey: 'test-key-local',
+      geminiModel: 'gemini-3.5-flash-lite',
+    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      highlight: 'Concluí o orçamento principal e treinei com foco.',
+                      mood: 'otimo',
+                      energy: 'media',
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    try {
+      const apiRes = await summarizeEveningVoiceEntry('fiz tudo que precisava');
+      expect(apiRes.usedApi).toBe(true);
+      expect(apiRes.highlight).toBe('Concluí o orçamento principal e treinei com foco.');
+      expect(apiRes.mood).toBe('otimo');
+      expect(apiRes.energy).toBe('media');
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

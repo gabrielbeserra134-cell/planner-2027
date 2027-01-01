@@ -3,6 +3,7 @@ import { GlassPanel } from '@/components/ui';
 import type { DailyLog } from '@/types/planner';
 import { NO_SUGAR_MILESTONES } from '@/utils/constants';
 import { getNoSugarStats } from '@/utils/selectors';
+import { CareCardHeader } from './CareCardHeader';
 
 export interface NoSugarCardProps {
   dailyLogs: Record<string, DailyLog>;
@@ -44,33 +45,29 @@ export function NoSugarCard({
     <GlassPanel
       as="article"
       id="card-sem_acucar"
-      className="p-5 flex flex-col justify-between gap-4"
+      className="p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className="w-9 h-9 rounded-xl glass-sub flex items-center justify-center shrink-0"
-            style={{ color: 'var(--accent-nosugar)' }}
+      <CareCardHeader
+        icon={<CandyOff className="w-5 h-5" aria-hidden="true" />}
+        iconBg="var(--accent-nosugar)"
+        title="Sem açúcar"
+        subtitle={subtitle}
+        done={todayStatus === 'ok'}
+        rightExtra={
+          <span
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full glass-sub text-[10px] font-bold tabular-nums shrink-0"
+            style={{ color: 'var(--text-muted)' }}
+            title="Recorde histórico"
           >
-            <CandyOff className="w-4 h-4" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="font-bold text-base leading-tight">Sem açúcar</h3>
-            <p className="text-xs truncate" style={{ color: 'var(--text-subtle)' }}>
-              {subtitle}
-            </p>
-          </div>
-        </div>
-
-        <span
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-full glass-sub text-[10px] font-bold tabular-nums shrink-0"
-          style={{ color: 'var(--text-muted)' }}
-          title="Recorde histórico"
-        >
-          <Flame className="w-3 h-3" style={{ color: 'var(--accent-nosugar)' }} aria-hidden="true" />
-          Recorde: {bestRecord}
-        </span>
-      </div>
+            <Flame
+              className="w-3 h-3"
+              style={{ color: 'var(--accent-nosugar)' }}
+              aria-hidden="true"
+            />
+            {bestRecord}d
+          </span>
+        }
+      />
 
       {/* Contador grande */}
       <div className="flex items-baseline gap-2">

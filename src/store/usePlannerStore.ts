@@ -6,6 +6,7 @@ import type {
   CustomScreenBlock,
   CustomScreenType,
   DailyLog,
+  EnergyLevel,
   GoalCategory,
   GoalItem,
   HabitConfig,
@@ -20,6 +21,7 @@ import type {
   SupplementShift,
   SyncStatus,
   TabId,
+  TaskItem,
   ToastState,
 } from '@/types/planner';
 import {
@@ -33,7 +35,7 @@ import {
   QUOTES,
   STORAGE_KEY,
 } from '@/utils/constants';
-import { addDays, calcSleepHours, parseDateKey, parseTaskInput, toDateKey, uid } from '@/utils/date';
+import { addDays, calcSleepHours, formatMonthKey, parseDateKey, parseTaskInput, toDateKey, uid } from '@/utils/date';
 import {
   computeDerivedBestNoSugarStreak,
   getDefaultDailyLog,
@@ -160,6 +162,10 @@ function sanitizeCloudSettings(
     tone: rawSettings?.tone === 'claro' ? 'claro' : 'escuro',
     autoDark: typeof rawSettings?.autoDark === 'boolean' ? rawSettings.autoDark : fallback.autoDark,
     palette,
+    soundEnabled:
+      typeof rawSettings?.soundEnabled === 'boolean'
+        ? rawSettings.soundEnabled
+        : fallback.soundEnabled ?? true,
     lastSync: typeof rawSettings?.lastSync === 'string' ? rawSettings.lastSync : null,
   };
 }
@@ -192,6 +198,13 @@ function sanitizeDailyLogs(rawLogs: unknown): Record<string, DailyLog> {
           ? raw.suplementos
           : {},
       semAcucar: raw.semAcucar === 'ok' || raw.semAcucar === 'broke' ? raw.semAcucar : null,
+      energia:
+        raw.energia === 'baixa' || raw.energia === 'media' || raw.energia === 'alta'
+          ? raw.energia
+          : null,
+      minimalMode: typeof raw.minimalMode === 'boolean' ? raw.minimalMode : false,
+      dayHighlight: typeof raw.dayHighlight === 'string' ? raw.dayHighlight : '',
+      dayClosed: typeof raw.dayClosed === 'boolean' ? raw.dayClosed : false,
     };
   }
   return out;
@@ -268,7 +281,14 @@ function hydratePlannerData(raw: unknown, seed: PlannerData): PlannerData {
     supplements,
     noSugarBestRecord: Math.max(0, rawRecord, derivedBest),
     dailyLogs,
-    tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+    tasks: Array.isArray(parsed.tasks)
+      ? parsed.tasks
+          .filter((t): t is TaskItem => Boolean(t && typeof t === 'object' && typeof t.text === 'string'))
+          .map((t) => ({
+            ...t,
+            ...(typeof t.priority === 'boolean' ? { priority: t.priority } : {}),
+          }))
+      : [],
     goals: sanitizeGoals(parsed.goals, seed.goals),
     reviews: parsed.reviews && typeof parsed.reviews === 'object' ? parsed.reviews : {},
     screenPrefs: sanitizeScreenPrefs(parsed.screenPrefs),
@@ -366,6 +386,10 @@ function ensureDailyLog(dailyLogs: Record<string, DailyLog>, dateKey: string): D
     sleepWake: existing.sleepWake ?? base.sleepWake,
     suplementos: existing.suplementos ? { ...existing.suplementos } : {},
     semAcucar: existing.semAcucar ?? null,
+    energia: existing.energia ?? null,
+    minimalMode: Boolean(existing.minimalMode),
+    dayHighlight: typeof existing.dayHighlight === 'string' ? existing.dayHighlight : '',
+    dayClosed: Boolean(existing.dayClosed),
   };
 }
 
@@ -376,11 +400,20 @@ export interface AddTaskPayload {
   repeatWeeks?: number;
 }
 
+export type GoalStepInput = string | { text: string; dueDate?: string };
+
 export interface AddGoalPayload {
   title: string;
   category: GoalCategory;
   type: 'steps' | 'quantity';
-  steps?: string[];
+  steps?: GoalStepInput[];
+  target?: number;
+  unit?: string;
+}
+
+export interface UpdateGoalPayload {
+  title?: string;
+  category?: GoalCategory;
   target?: number;
   unit?: string;
 }
@@ -405,6 +438,13 @@ export interface CreateCustomScreenPayload {
   blockTitle: string;
 }
 
+export interface CloseDayPayload {
+  highlight: string;
+  mood?: MoodId | null;
+  energy?: EnergyLevel | null;
+  movePendingToTomorrow: boolean;
+}
+
 export interface PlannerStoreState extends PlannerData {
   // Integrações locais (NUNCA sincronizadas com a nuvem)
   integrations: LocalIntegrations;
@@ -419,6 +459,10 @@ export interface PlannerStoreState extends PlannerData {
   quoteIndex: number;
   isGeminiModalOpen: boolean;
   geminiAutoStartVoice: boolean;
+  pendingGeminiPrompt: string | null;
+  isFocusModalOpen: boolean;
+  focusTaskId: string | null;
+  isCloseDayOpen: boolean;
   syncStatus: SyncStatus;
   syncLabel: string;
   toast: ToastState | null;
@@ -438,6 +482,11 @@ export interface PlannerStoreState extends PlannerData {
   nextQuote: () => void;
   setGeminiModalOpen: (open: boolean) => void;
   openGeminiModal: (options?: { autoStartVoice?: boolean }) => void;
+  openGeminiWithPrompt: (prompt: string) => void;
+  clearPendingGeminiPrompt: () => void;
+  openFocusMode: (taskId?: string | null) => void;
+  closeFocusMode: () => void;
+  setCloseDayOpen: (open: boolean) => void;
   setSyncStatus: (status: SyncStatus, label: string) => void;
   showToast: (message: string, options?: { undoLabel?: string; onUndo?: () => void; durationMs?: number }) => void;
   dismissToast: () => void;
@@ -445,16 +494,21 @@ export interface PlannerStoreState extends PlannerData {
   // Cuidados do dia (Hoje)
   adjustSleep: (dateKey: string, which: 'start' | 'wake', deltaMins: number) => void;
   setSleepHours: (dateKey: string, hours: number) => void;
+  setSleepTimes: (dateKey: string, sleepStart: number, sleepWake: number) => void;
   addWater: (dateKey: string, deltaLiters: number) => void;
   setWaterLiters: (dateKey: string, liters: number, options?: { withUndo?: boolean; label?: string }) => void;
   toggleWorkout: (dateKey: string) => void;
   setWorkout: (dateKey: string, done: boolean) => void;
   toggleSupplementForDay: (dateKey: string, supplementId: string) => void;
   markAllSupplementsForDay: (dateKey: string, done: boolean) => void;
+  markSupplementsByShift: (dateKey: string, shift: SupplementShift, done: boolean) => void;
   toggleNoSugarOk: (dateKey: string) => void;
   setNoSugarOk: (dateKey: string) => void;
   markNoSugarBroke: (dateKey: string) => void;
   setMood: (dateKey: string, mood: MoodId | null) => void;
+  setEnergy: (dateKey: string, energy: EnergyLevel | null) => void;
+  toggleMinimalMode: (dateKey: string, forced?: boolean) => void;
+  closeDayRitual: (dateKey: string, payload: CloseDayPayload) => void;
   addReading: (dateKey: string, deltaPages: number) => void;
   toggleCustomHabit: (dateKey: string, habitId: string) => void;
   adjustCustomHabitNumber: (dateKey: string, habitId: string, delta: number) => void;
@@ -463,15 +517,18 @@ export interface PlannerStoreState extends PlannerData {
   addTaskFromRaw: (raw: string, dateKey: string) => void;
   addTask: (payload: AddTaskPayload) => void;
   toggleTask: (taskId: string) => void;
+  toggleTaskPriority: (taskId: string, forced?: boolean) => void;
+  moveTaskToDate: (taskId: string, targetDateKey: string) => void;
   deleteTask: (taskId: string) => void;
   bringTaskToToday: (taskId: string) => void;
 
   // Metas 2027
   addGoal: (payload: AddGoalPayload) => void;
+  updateGoal: (goalId: string, patch: UpdateGoalPayload) => void;
   deleteGoal: (goalId: string) => void;
   toggleGoalStep: (goalId: string, stepId: string) => void;
-  addGoalStep: (goalId: string, text: string) => void;
-  updateGoalStep: (goalId: string, stepId: string, text: string) => void;
+  addGoalStep: (goalId: string, text: string, dueDate?: string) => void;
+  updateGoalStep: (goalId: string, stepId: string, text: string, dueDate?: string) => void;
   deleteGoalStep: (goalId: string, stepId: string) => void;
   adjustGoalQuantity: (goalId: string, delta: number) => void;
 
@@ -524,6 +581,7 @@ function extractDomainData(state: PlannerStoreState, updatedAt: number): Planner
       tone: state.settings.tone,
       autoDark: state.settings.autoDark,
       palette: state.settings.palette,
+      soundEnabled: state.settings.soundEnabled ?? true,
       lastSync: state.settings.lastSync,
     },
     habits: state.habits,
@@ -571,6 +629,10 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
     quoteIndex: 0,
     isGeminiModalOpen: false,
     geminiAutoStartVoice: false,
+    pendingGeminiPrompt: null,
+    isFocusModalOpen: false,
+    focusTaskId: null,
+    isCloseDayOpen: false,
     syncStatus: initialIntegrations.firebaseUrl ? 'ok' : 'local',
     syncLabel: initialIntegrations.firebaseUrl ? 'Nuvem pronta' : 'Salvo local',
     toast: null,
@@ -614,6 +676,24 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
         isGeminiModalOpen: true,
         geminiAutoStartVoice: Boolean(options?.autoStartVoice),
       }),
+    openGeminiWithPrompt: (prompt) =>
+      set({
+        isGeminiModalOpen: true,
+        geminiAutoStartVoice: false,
+        pendingGeminiPrompt: prompt,
+      }),
+    clearPendingGeminiPrompt: () => set({ pendingGeminiPrompt: null }),
+    openFocusMode: (taskId = null) =>
+      set({
+        isFocusModalOpen: true,
+        focusTaskId: taskId,
+      }),
+    closeFocusMode: () =>
+      set({
+        isFocusModalOpen: false,
+        focusTaskId: null,
+      }),
+    setCloseDayOpen: (open) => set({ isCloseDayOpen: open }),
     setSyncStatus: (status, label) => set({ syncStatus: status, syncLabel: label }),
 
     showToast: (message, options) => {
@@ -668,6 +748,21 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
           dailyLogs: {
             ...state.dailyLogs,
             [dateKey]: { ...log, sono: clamped },
+          },
+        };
+      });
+    },
+
+    setSleepTimes: (dateKey, sleepStart, sleepWake) => {
+      const normStart = ((Math.round(sleepStart) % 1440) + 1440) % 1440;
+      const normWake = ((Math.round(sleepWake) % 1440) + 1440) % 1440;
+      const sono = calcSleepHours(normStart, normWake);
+      commit((state) => {
+        const log = ensureDailyLog(state.dailyLogs, dateKey);
+        return {
+          dailyLogs: {
+            ...state.dailyLogs,
+            [dateKey]: { ...log, sleepStart: normStart, sleepWake: normWake, sono },
           },
         };
       });
@@ -781,6 +876,31 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
       });
     },
 
+    markSupplementsByShift: (dateKey, shift, done) => {
+      const targetDay = parseDateKey(dateKey).getDay();
+      commit((state) => {
+        const log = ensureDailyLog(state.dailyLogs, dateKey);
+        const nextMap: Record<string, boolean> = { ...(log.suplementos ?? {}) };
+        for (const sup of state.supplements) {
+          if (sup.shift !== shift) continue;
+          const scheduled =
+            !sup.days || sup.days.length === 0 || sup.days.length === 7 || sup.days.includes(targetDay);
+          if (scheduled) {
+            nextMap[sup.id] = done;
+          }
+        }
+        return {
+          dailyLogs: {
+            ...state.dailyLogs,
+            [dateKey]: {
+              ...log,
+              suplementos: nextMap,
+            },
+          },
+        };
+      });
+    },
+
     toggleNoSugarOk: (dateKey) => {
       commit((state) => {
         const log = ensureDailyLog(state.dailyLogs, dateKey);
@@ -862,6 +982,139 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
       });
     },
 
+    setEnergy: (dateKey, energy) => {
+      commit((state) => {
+        const log = ensureDailyLog(state.dailyLogs, dateKey);
+        return {
+          dailyLogs: {
+            ...state.dailyLogs,
+            [dateKey]: { ...log, energia: energy },
+          },
+        };
+      });
+    },
+
+    toggleMinimalMode: (dateKey, forced) => {
+      let enabled = false;
+      commit((state) => {
+        const log = ensureDailyLog(state.dailyLogs, dateKey);
+        enabled = forced !== undefined ? forced : !log.minimalMode;
+        return {
+          dailyLogs: {
+            ...state.dailyLogs,
+            [dateKey]: { ...log, minimalMode: enabled },
+          },
+        };
+      });
+      get().showToast(
+        enabled
+          ? 'Dia leve ativado: metas ajustadas para manter a constância.'
+          : 'Metas normais restauradas.'
+      );
+    },
+
+    closeDayRitual: (dateKey, { highlight, mood, energy, movePendingToTomorrow }) => {
+      const prevState = get();
+      const prevLog = prevState.dailyLogs[dateKey]
+        ? {
+            ...ensureDailyLog(prevState.dailyLogs, dateKey),
+            suplementos: { ...(prevState.dailyLogs[dateKey]?.suplementos ?? {}) },
+          }
+        : undefined;
+      const dateObj = parseDateKey(dateKey);
+      const tomorrowKey = toDateKey(addDays(dateObj, 1));
+      const monthKey = formatMonthKey(dateObj.getFullYear(), dateObj.getMonth());
+      const prevReview = prevState.reviews[monthKey]
+        ? { ...prevState.reviews[monthKey] }
+        : undefined;
+      const movedTaskIds = movePendingToTomorrow
+        ? prevState.tasks.filter((t) => t.date === dateKey && !t.done).map((t) => t.id)
+        : [];
+      const movedSet = new Set(movedTaskIds);
+      const cleanHighlight = highlight.trim();
+      const dd = String(dateObj.getDate()).padStart(2, '0');
+      const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const line = cleanHighlight ? `${dd}/${mm}: ${cleanHighlight}` : '';
+
+      commit((state) => {
+        const log = ensureDailyLog(state.dailyLogs, dateKey);
+        const nextLog: DailyLog = {
+          ...log,
+          dayClosed: true,
+          dayHighlight: cleanHighlight,
+          ...(mood !== undefined ? { humor: mood } : {}),
+          ...(energy !== undefined ? { energia: energy } : {}),
+        };
+
+        const nextTasks =
+          movedSet.size > 0
+            ? state.tasks.map((t) => (movedSet.has(t.id) ? { ...t, date: tomorrowKey } : t))
+            : state.tasks;
+
+        let nextReviews = state.reviews;
+        if (line) {
+          const currentReview: MonthlyReview = state.reviews[monthKey] ?? {
+            good: '',
+            hard: '',
+            next: '',
+            rating: null,
+          };
+          const existingGood = currentReview.good ?? '';
+          if (!existingGood.includes(line)) {
+            const updatedGood = existingGood.trim()
+              ? `${existingGood.trim()}\n${line}`
+              : line;
+            nextReviews = {
+              ...state.reviews,
+              [monthKey]: { ...currentReview, good: updatedGood },
+            };
+          }
+        }
+
+        return {
+          dailyLogs: {
+            ...state.dailyLogs,
+            [dateKey]: nextLog,
+          },
+          tasks: nextTasks,
+          reviews: nextReviews,
+        };
+      });
+
+      const summary =
+        movedTaskIds.length > 0
+          ? `Dia fechado! ${movedTaskIds.length} ${
+              movedTaskIds.length === 1 ? 'tarefa foi' : 'tarefas foram'
+            } para amanhã.`
+          : 'Dia fechado! Descanse bem.';
+
+      get().showToast(summary, {
+        onUndo: () => {
+          commit((state) => {
+            const nextLogs = { ...state.dailyLogs };
+            if (prevLog) nextLogs[dateKey] = prevLog;
+            else delete nextLogs[dateKey];
+
+            const nextTasks =
+              movedSet.size > 0
+                ? state.tasks.map((t) => (movedSet.has(t.id) ? { ...t, date: dateKey } : t))
+                : state.tasks;
+
+            const nextReviews = { ...state.reviews };
+            if (prevReview) nextReviews[monthKey] = prevReview;
+            else delete nextReviews[monthKey];
+
+            return {
+              dailyLogs: nextLogs,
+              tasks: nextTasks,
+              reviews: nextReviews,
+            };
+          });
+          get().showToast('Fechamento desfeito.');
+        },
+      });
+    },
+
     addReading: (dateKey, deltaPages) => {
       commit((state) => {
         const log = ensureDailyLog(state.dailyLogs, dateKey);
@@ -935,6 +1188,42 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
       }));
     },
 
+    toggleTaskPriority: (taskId, forced) => {
+      const target = get().tasks.find((t) => t.id === taskId);
+      if (!target) return;
+      const nextVal = forced !== undefined ? forced : !target.priority;
+      if (nextVal) {
+        const currentPriorities = get().tasks.filter(
+          (t) => t.date === target.date && t.priority && t.id !== taskId
+        ).length;
+        if (currentPriorities >= 3) {
+          get().showToast('Limite de 3 prioridades por dia para manter o foco.');
+          return;
+        }
+      }
+      commit((state) => ({
+        tasks: state.tasks.map((t) => (t.id === taskId ? { ...t, priority: nextVal } : t)),
+      }));
+    },
+
+    moveTaskToDate: (taskId, targetDateKey) => {
+      const target = get().tasks.find((t) => t.id === taskId);
+      if (!target || target.date === targetDateKey) return;
+      const oldDate = target.date;
+      commit((state) => ({
+        tasks: state.tasks.map((t) => (t.id === taskId ? { ...t, date: targetDateKey } : t)),
+      }));
+      const tomorrowKey = toDateKey(addDays(parseDateKey(oldDate), 1));
+      get().showToast(targetDateKey === tomorrowKey ? 'Foi para amanhã.' : 'Tarefa reagendada.', {
+        onUndo: () => {
+          commit((state) => ({
+            tasks: state.tasks.map((t) => (t.id === taskId ? { ...t, date: oldDate } : t)),
+          }));
+          get().showToast('Desfeito.');
+        },
+      });
+    },
+
     deleteTask: (taskId) => {
       const removed = get().tasks.find((t) => t.id === taskId);
       if (!removed) return;
@@ -989,22 +1278,76 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
               unit: unit.trim(),
               steps: [],
             }
-          : {
-              id: uid(),
-              category,
-              type: 'steps',
-              title: cleanTitle,
-              steps:
-                steps.map((s) => s.trim()).filter(Boolean).length > 0
-                  ? steps
-                      .map((s) => s.trim())
-                      .filter(Boolean)
-                      .map((text) => ({ id: uid(), text, done: false }))
-                  : [{ id: uid(), text: 'Primeiro passo', done: false }],
-            };
+          : (() => {
+              const normalizedSteps = steps
+                .map((item) => {
+                  const rawText = typeof item === 'string' ? item : item.text;
+                  const cleanText = rawText.trim();
+                  if (!cleanText) return null;
+                  const rawDue = typeof item === 'string' ? undefined : item.dueDate;
+                  const cleanDue =
+                    rawDue && /^\d{4}-\d{2}-\d{2}$/.test(rawDue.trim()) ? rawDue.trim() : undefined;
+                  return {
+                    id: uid(),
+                    text: cleanText,
+                    done: false,
+                    ...(cleanDue ? { dueDate: cleanDue } : {}),
+                  };
+                })
+                .filter((step): step is NonNullable<typeof step> => step !== null);
+
+              return {
+                id: uid(),
+                category,
+                type: 'steps' as const,
+                title: cleanTitle,
+                steps:
+                  normalizedSteps.length > 0
+                    ? normalizedSteps
+                    : [{ id: uid(), text: 'Primeiro passo', done: false }],
+              };
+            })();
 
       commit((state) => ({ goals: [...state.goals, goal] }));
       get().showToast('Meta criada!');
+    },
+
+    updateGoal: (goalId, patch) => {
+      const targetGoal = get().goals.find((g) => g.id === goalId);
+      if (!targetGoal) return;
+      const allowedCats = new Set<GoalCategory>(GOAL_CATEGORIES);
+      const nextTitle = patch.title !== undefined ? patch.title.trim() : targetGoal.title;
+      if (!nextTitle) return;
+      const nextCategory =
+        patch.category && allowedCats.has(patch.category) ? patch.category : targetGoal.category;
+
+      commit((state) => ({
+        goals: state.goals.map((g) => {
+          if (g.id !== goalId) return g;
+          if (g.type === 'quantity') {
+            const nextTarget =
+              patch.target !== undefined && Number.isFinite(patch.target)
+                ? Math.max(1, Math.round(patch.target))
+                : Math.max(1, Number(g.target || 1));
+            const nextCurrent = Math.min(Math.max(0, Number(g.current || 0)), nextTarget);
+            const nextUnit = patch.unit !== undefined ? patch.unit.trim() : g.unit ?? '';
+            return {
+              ...g,
+              title: nextTitle,
+              category: nextCategory,
+              target: nextTarget,
+              current: nextCurrent,
+              unit: nextUnit,
+            };
+          }
+          return {
+            ...g,
+            title: nextTitle,
+            category: nextCategory,
+          };
+        }),
+      }));
+      get().showToast('Meta atualizada!');
     },
 
     deleteGoal: (goalId) => {
@@ -1038,19 +1381,26 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
       }));
     },
 
-    addGoalStep: (goalId, text) => {
+    addGoalStep: (goalId, text, dueDate) => {
       const clean = text.trim();
       if (!clean) return;
+      const cleanDue = dueDate && /^\d{4}-\d{2}-\d{2}$/.test(dueDate.trim()) ? dueDate.trim() : undefined;
       commit((state) => ({
         goals: state.goals.map((g) =>
           g.id === goalId
-            ? { ...g, steps: [...g.steps, { id: uid(), text: clean, done: false }] }
+            ? {
+                ...g,
+                steps: [
+                  ...g.steps,
+                  { id: uid(), text: clean, done: false, ...(cleanDue ? { dueDate: cleanDue } : {}) },
+                ],
+              }
             : g
         ),
       }));
     },
 
-    updateGoalStep: (goalId, stepId, text) => {
+    updateGoalStep: (goalId, stepId, text, dueDate) => {
       const clean = text.trim();
       if (!clean) return;
       commit((state) => ({
@@ -1058,7 +1408,16 @@ export const usePlannerStore = create<PlannerStoreState>((set, get) => {
           g.id === goalId
             ? {
                 ...g,
-                steps: g.steps.map((s) => (s.id === stepId ? { ...s, text: clean } : s)),
+                steps: g.steps.map((s) => {
+                  if (s.id !== stepId) return s;
+                  if (dueDate === undefined) return { ...s, text: clean };
+                  const cleanDue = dueDate.trim();
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDue)) {
+                    return { ...s, text: clean, dueDate: cleanDue };
+                  }
+                  const { dueDate: _removed, ...rest } = s;
+                  return { ...rest, text: clean };
+                }),
               }
             : g
         ),

@@ -2,6 +2,10 @@ import { useId } from 'react';
 import { Droplets } from 'lucide-react';
 import { GlassPanel } from '@/components/ui';
 import type { DailyLog, HabitConfig } from '@/types/planner';
+import { toDateKey } from '@/utils/date';
+import { triggerHaptic } from '@/utils/haptics';
+import { getEffectiveHabitTarget, getWaterPaceProgress } from '@/utils/selectors';
+import { CareCardHeader } from './CareCardHeader';
 
 export interface WaterGlassCardProps {
   habit: HabitConfig;
@@ -24,10 +28,13 @@ export function WaterGlassCard({
 }: WaterGlassCardProps) {
   const clipId = useId();
   const waterL = Number(log.agua || 0);
-  const waterTarget = habit.target || 2.5;
+  const waterTarget = getEffectiveHabitTarget(habit, log);
   const waterRatio = Math.max(0, Math.min(1, waterL / Math.max(0.25, waterTarget)));
   const remainingL = Math.max(0, Math.round((waterTarget - waterL) * 100) / 100);
   const cupsLeft = Math.max(0, Math.ceil((waterTarget - waterL) / 0.25));
+
+  const isToday = dateKey === toDateKey(new Date());
+  const pace = isToday ? getWaterPaceProgress() : null;
 
   // Coordenadas do interior do copo no viewBox 0 0 88 112
   const topY = 14;
@@ -35,23 +42,40 @@ export function WaterGlassCard({
   const usableHeight = bottomY - topY;
   const fillHeight = waterRatio * usableHeight;
   const waterSurfaceY = bottomY - fillHeight;
+  const paceY = pace ? bottomY - pace.ratio * usableHeight : null;
+  const showPaceLine =
+    pace !== null && paceY !== null && pace.ratio > 0.05 && pace.ratio < 0.98;
+
+  const paceNote =
+    pace && waterL < waterTarget
+      ? pace.isEveningCutoff
+        ? 'À noite, evite excessos para proteger seu sono'
+        : pace.ratio > 0.05
+          ? `Ritmo agora: ~${pace.expectedLiters(waterTarget).toFixed(2).replace('.', ',')} L`
+          : null
+      : null;
+
+  const handleAddWater = (delta: number) => {
+    const next = waterL + delta;
+    triggerHaptic(waterL < waterTarget && next + 1e-6 >= waterTarget ? 'success' : 'tap');
+    onAddWater(dateKey, delta);
+  };
 
   return (
-    <GlassPanel as="article" id="card-agua" className="p-5 flex flex-col justify-between gap-4">
-      <div className="flex items-center gap-3">
-        <div
-          className="w-9 h-9 rounded-xl glass-sub flex items-center justify-center shrink-0"
-          style={{ color: 'var(--accent-water)' }}
-        >
-          <Droplets className="w-4 h-4" aria-hidden="true" />
-        </div>
-        <div className="min-w-0">
-          <h3 className="font-bold text-base leading-tight">Água</h3>
-          <p className="text-xs tabular-nums" style={{ color: 'var(--text-subtle)' }}>
-            Meta de {String(waterTarget).replace('.', ',')} litros
-          </p>
-        </div>
-      </div>
+    <GlassPanel
+      as="article"
+      id="card-agua"
+      className="p-4 sm:p-5 flex flex-col justify-between gap-3.5 sm:gap-4"
+    >
+      <CareCardHeader
+        icon={<Droplets className="w-5 h-5" aria-hidden="true" />}
+        iconBg="var(--accent-water)"
+        title="Água"
+        subtitle={`Meta de ${String(waterTarget).replace('.', ',')} litros${
+          log.minimalMode ? ' (meta leve)' : ''
+        }`}
+        done={waterL >= waterTarget}
+      />
 
       <div className="flex items-center gap-5 py-1">
         {/* Copo afunilado translúcido com clipPath e onda na superfície */}
@@ -97,6 +121,18 @@ export function WaterGlassCard({
                 </>
               ) : null}
             </g>
+            {showPaceLine && paceY !== null ? (
+              <line
+                x1="14"
+                x2="74"
+                y1={paceY}
+                y2={paceY}
+                stroke="var(--text-main)"
+                strokeOpacity="0.45"
+                strokeWidth="1.2"
+                strokeDasharray="3 3"
+              />
+            ) : null}
           </g>
 
           {/* Marcações discretas de nível */}
@@ -149,13 +185,25 @@ export function WaterGlassCard({
                 })`
               : 'Meta de água batida!'}
           </div>
+          {paceNote ? (
+            <div
+              className="text-[11px] font-medium mt-1 leading-snug tabular-nums"
+              style={{
+                color: pace?.isEveningCutoff
+                  ? 'color-mix(in srgb, #f59e0b 65%, var(--text-main))'
+                  : 'var(--text-muted)',
+              }}
+            >
+              {paceNote}
+            </div>
+          ) : null}
         </div>
       </div>
 
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={() => onAddWater(dateKey, 0.25)}
+          onClick={() => handleAddWater(0.25)}
           className="px-3.5 py-2 text-xs font-semibold rounded-xl cursor-pointer transition hover:brightness-105 active:scale-[0.97]"
           style={{ background: 'var(--accent-water)', color: 'var(--accent-ink)' }}
         >
@@ -163,7 +211,7 @@ export function WaterGlassCard({
         </button>
         <button
           type="button"
-          onClick={() => onAddWater(dateKey, 0.5)}
+          onClick={() => handleAddWater(0.5)}
           className="glass-sub px-3 py-2 text-xs font-semibold hover:brightness-110 cursor-pointer"
         >
           +500 ml

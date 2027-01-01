@@ -358,6 +358,20 @@ export function AjustesView() {
             />
           </div>
 
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold">Sons suaves</div>
+              <div className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                Toque leve ao concluir foco e celebrar o dia
+              </div>
+            </div>
+            <ToggleSwitch
+              checked={settings.soundEnabled !== false}
+              label="Sons suaves"
+              onClick={() => updateSettings({ soundEnabled: settings.soundEnabled === false })}
+            />
+          </div>
+
           <div>
             <div className="text-xs font-semibold mb-2">Cores</div>
             <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
